@@ -1,0 +1,150 @@
+"""Strategy evaluation engine validating regime, indicators, liquidity, and event risk."""
+
+from __future__ import annotations
+
+from trademind.core.models import MarketAnalysis, MarketRegime, SignalDirection
+from trademind.intelligence.analysis.schemas import TechnicalAnalysisReport
+from trademind.intelligence.strategy.catalog import STRATEGY_CATALOG
+from trademind.intelligence.strategy.schemas import (
+    StrategyDefinition,
+    StrategyEvaluationResult,
+)
+
+
+class StrategyEvaluationEngine:
+    """Evaluates candidate strategies against observed market conditions."""
+
+    def __init__(self, catalog: dict[str, StrategyDefinition] | None = None) -> None:
+        self._catalog = catalog or STRATEGY_CATALOG
+
+    def evaluate_all(
+        self,
+        report: TechnicalAnalysisReport,
+        *,
+        htf_bias: SignalDirection | None = None,
+        event_blackout_active: bool = False,
+        low_liquidity: bool = False,
+    ) -> list[StrategyEvaluationResult]:
+        """Score every strategy in the catalog against actual evidence."""
+        readings = report.indicator_readings
+        adx_val = readings.get("adx_14")
+        rsi_val = readings.get("rsi_14")
+        st_dir = readings.get("supertrend_dir")
+        pa = report.market_structure
+        rel_vol = report.volume.relative_volume
+
+        results: list[StrategyEvaluationResult] = []
+
+        for name, strat in self._catalog.items():
+            matched: list[str] = []
+            failed: list[str] = []
+
+            if event_blackout_active:
+                failed.append("Tier-1 macroeconomic event blackout is active.")
+            if low_liquidity:
+                failed.append("Low liquidity / thin volume increases execution slippage risk.")
+
+            if report.trend in strat.compatible_regimes:
+                matched.append(f"Market regime '{report.trend.value}' matches strategy.")
+            else:
+                failed.append(f"Market regime '{report.trend.value}' is incompatible with {name}.")
+
+            if name in ("trend_following", "pullback_trading", "momentum_continuation"):
+                if (
+                    htf_bias is not None
+                    and htf_bias != SignalDirection.NEUTRAL
+                    and pa.direction_bias != SignalDirection.NEUTRAL
+                    and htf_bias != pa.direction_bias
+                ):
+                    failed.append("Lower-timeframe bias contradicts higher-timeframe bias.")
+                elif htf_bias is not None and htf_bias == pa.direction_bias:
+                    matched.append("HTF and LTF directional bias aligned.")
+
+                if adx_val is not None:
+                    if adx_val >= 20.0:
+                        matched.append(f"ADX(14)={adx_val:.1f} >= 20 confirms trend strength.")
+                    else:
+                        failed.append(f"ADX(14)={adx_val:.1f} < 20 indicates weak trend.")
+
+                if name == "trend_following" and st_dir is not None:
+                    expected_st = 1.0 if pa.direction_bias == SignalDirection.LONG else -1.0
+                    if pa.direction_bias != SignalDirection.NEUTRAL and st_dir == expected_st:
+                        matched.append("Supertrend direction aligns with trend structure.")
+                    else:
+                        failed.append("Supertrend does not confirm trend direction.")
+
+                if name == "pullback_trading":
+                    if pa.retest_detected or (
+                        report.smc.dealing_range is not None
+                        and (
+                            (
+                                pa.direction_bias == SignalDirection.LONG
+                                and report.smc.dealing_range.current_zone == "discount"
+                            )
+                            or (
+                                pa.direction_bias == SignalDirection.SHORT
+                                and report.smc.dealing_range.current_zone == "premium"
+                            )
+                        )
+                    ):
+                        matched.append("Pullback/retest or discount-premium alignment detected.")
+                    else:
+                        failed.append("No clear pullback retest or discount/premium zone entry.")
+
+                if name == "momentum_continuation":
+                    if (pa.breakout_detected or pa.breakdown_detected) and rel_vol >= 1.1:
+                        matched.append("Breakout/breakdown confirmed with >= 1.1x relative volume.")
+                    else:
+                        failed.append("Missing volume-confirmed breakout/breakdown trigger.")
+
+            elif name in ("range_trading", "mean_reversion"):
+                if adx_val is not None and adx_val >= 25.0:
+                    failed.append(f"ADX(14)={adx_val:.1f} >= 25 indicates trending risk.")
+                elif adx_val is not None:
+                    matched.append(f"ADX(14)={adx_val:.1f} < 25 supports non-trending setup.")
+
+                if name == "range_trading":
+                    if pa.support_levels and pa.resistance_levels:
+                        matched.append("Clear support and resistance bounds identified.")
+                    else:
+                        failed.append("Missing clear range support/resistance boundaries.")
+
+                if name == "mean_reversion" and rsi_val is not None:
+                    if rsi_val <= 35.0 or rsi_val >= 65.0:
+                        matched.append(f"RSI(14)={rsi_val:.1f} shows mean-reversion stretch.")
+                    else:
+                        failed.append(f"RSI(14)={rsi_val:.1f} is neutral (not stretched).")
+
+            elif name == "volatility_breakout":
+                if (pa.breakout_detected or pa.breakdown_detected) and report.volume.volume_spike:
+                    matched.append("Volatility breakout confirmed with volume spike.")
+                else:
+                    failed.append("No volume-spike breakout from compression detected.")
+
+            total_checks = len(matched) + len(failed)
+            fit_score = round(len(matched) / total_checks, 4) if total_checks > 0 else 0.0
+            eligible = len(failed) == 0 and len(matched) > 0
+            rejection = "; ".join(failed) if failed else None
+
+            results.append(
+                StrategyEvaluationResult(
+                    strategy=strat,
+                    eligible=eligible,
+                    fit_score=fit_score,
+                    matched_conditions=matched,
+                    failed_conditions=failed,
+                    rejection_reason=rejection,
+                )
+            )
+
+        return sorted(results, key=lambda r: (r.eligible, r.fit_score), reverse=True)
+
+    def select_strategies(self, analysis: MarketAnalysis) -> list[str]:
+        """StrategySelector Protocol implementation returning compatible strategy names."""
+        compatible: list[str] = []
+        for name, strat in self._catalog.items():
+            if analysis.regime in strat.compatible_regimes:
+                compatible.append(name)
+        if not compatible and analysis.regime == MarketRegime.UNKNOWN:
+            return []
+        return compatible
