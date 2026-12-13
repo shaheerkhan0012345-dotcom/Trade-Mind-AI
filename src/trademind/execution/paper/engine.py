@@ -93,9 +93,9 @@ class PaperTradingEngine:
         notional = fill_p * quantity
         fee = round(notional * (self.fee_bps / 10_000.0), 4)
 
-        if side == OrderSide.BUY and (notional + fee) > self.cash_balance:
+        if (notional + fee) > self.cash_balance:
             raise PaperTradingError(
-                "Insufficient simulated cash balance.",
+                "Insufficient simulated cash/collateral balance.",
                 context={"required": notional + fee, "available": self.cash_balance},
             )
 

@@ -154,7 +154,19 @@ class BacktestEngine:
                     )
                     open_pos = None
 
-            equity_curve.append(round(equity, 2))
+            if open_pos is not None:
+                side_m = open_pos["side"]
+                qty_m = float(open_pos["qty"])  # type: ignore[arg-type]
+                entry_m = float(open_pos["entry_price"])  # type: ignore[arg-type]
+                assert isinstance(side_m, OrderSide)
+                unrealized = (
+                    (bar.close - entry_m) * qty_m
+                    if side_m == OrderSide.BUY
+                    else (entry_m - bar.close) * qty_m
+                )
+                equity_curve.append(round(equity + unrealized, 2))
+            else:
+                equity_curve.append(round(equity, 2))
 
             # 3. Generate signal using ONLY bars[:i+1] (strictly causal)
             if open_pos is None and pending is None and i < len(ordered) - 1:

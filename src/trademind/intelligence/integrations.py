@@ -57,21 +57,41 @@ class IntegrationManager:
         timeout = float(cfg.timeout_seconds)
 
         if target == "binance":
-            return BinanceAdapter(api_key=key, timeout_seconds=timeout)
+            return BinanceAdapter(
+                base_url=cfg.base_url or "https://api.binance.com",
+                api_key=key,
+                timeout_seconds=timeout,
+            )
         if target == "coingecko":
-            return CoinGeckoAdapter(api_key=key, timeout_seconds=timeout)
+            return CoinGeckoAdapter(
+                base_url=cfg.base_url or "https://api.coingecko.com/api/v3",
+                api_key=key,
+                timeout_seconds=timeout,
+            )
         if target == "alphavantage":
             if not key:
                 raise ConfigurationError("Alpha Vantage requires TRADEMIND_MARKET_DATA__API_KEY.")
-            return AlphaVantageAdapter(api_key=key, timeout_seconds=timeout)
+            return AlphaVantageAdapter(
+                base_url=cfg.base_url or "https://www.alphavantage.co",
+                api_key=key,
+                timeout_seconds=timeout,
+            )
         if target == "finnhub":
             if not key:
                 raise ConfigurationError("Finnhub requires TRADEMIND_MARKET_DATA__API_KEY.")
-            return FinnhubAdapter(api_key=key, timeout_seconds=timeout)
+            return FinnhubAdapter(
+                base_url=cfg.base_url or "https://finnhub.io/api/v1",
+                api_key=key,
+                timeout_seconds=timeout,
+            )
         if target == "fmp":
             if not key:
                 raise ConfigurationError("FMP requires TRADEMIND_MARKET_DATA__API_KEY.")
-            return FMPAdapter(api_key=key, timeout_seconds=timeout)
+            return FMPAdapter(
+                base_url=cfg.base_url or "https://financialmodelingprep.com/stable",
+                api_key=key,
+                timeout_seconds=timeout,
+            )
         raise ConfigurationError(
             "Unsupported or unconfigured market data provider.",
             context={"provider": target},

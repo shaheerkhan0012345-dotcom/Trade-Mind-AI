@@ -13,7 +13,11 @@ from trademind.core.models import (
     SignalDirection,
     Timeframe,
 )
-from trademind.intelligence.analysis import TechnicalAnalysisEngine, TechnicalAnalysisReport
+from trademind.intelligence.analysis import (
+    TechnicalAnalysisEngine,
+    TechnicalAnalysisReport,
+    prepare_closed_bars,
+)
 from trademind.intelligence.market_data.schemas import (
     EquityFundamentals,
     MarketQuote,
@@ -103,10 +107,11 @@ class CentralIntelligenceEngine:
             missing_info.append("Live MarketQuote not provided; relying on closed OHLCV bars.")
 
         # Step 3, 7, 8, 9, 10, 11, 12: HTF & LTF Technical Analysis
+        closed_ltf, _, _ = prepare_closed_bars(ltf_bars, request.timeframe, as_of=ref_time)
         ltf_report: TechnicalAnalysisReport = self._analysis.analyze_report(
             request.symbol,
             request.timeframe,
-            ltf_bars,
+            closed_ltf,
             as_of=ref_time,
         )
         htf_tf = request.higher_timeframe or _HTF_DEFAULT_MAP[request.timeframe]
@@ -127,7 +132,7 @@ class CentralIntelligenceEngine:
 
         observed_facts.append(
             f"LTF ({request.timeframe.value}) closed bars={ltf_report.bars_analyzed}, "
-            f"last close={ltf_bars[-1].close}."
+            f"last close={closed_ltf[-1].close}."
         )
         for k in ("rsi_14", "adx_14", "atr_14", "macd_hist", "vwap"):
             if k in ltf_report.indicator_readings:
@@ -149,7 +154,7 @@ class CentralIntelligenceEngine:
         processed_news: list[ProcessedNewsItem] = []
         if raw_news:
             processed_news = self._news.process(
-                raw_news, now=ref_time, bars_by_symbol={request.symbol: ltf_bars}
+                raw_news, now=ref_time, bars_by_symbol={request.symbol: closed_ltf}
             )
             for item in processed_news[:3]:
                 observed_facts.append(
@@ -231,7 +236,7 @@ class CentralIntelligenceEngine:
 
         # Step 17: Potential Risk Calculation
         atr_val = ltf_report.indicator_readings.get("atr_14")
-        last_close = ltf_bars[-1].close
+        last_close = closed_ltf[-1].close
         max_risk_dollars = round(
             request.account.account_equity * (request.account.max_risk_per_trade_pct / 100.0), 2
         )
