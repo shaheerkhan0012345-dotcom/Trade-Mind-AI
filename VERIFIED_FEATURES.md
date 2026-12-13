@@ -28,5 +28,5 @@ Classification categories:
 | Broker Adapters (`AlpacaBrokerAdapter`, `CCXTBrokerAdapter`) & `AuthorizedLiveExecutor` | **2. Implemented but mock-tested** | `tests/unit/test_execution_layer.py` |
 | `TradeMindMCPTools` (8 read-only tools) | **1. Verified working** | `tests/unit/test_integrations_and_mcp.py` |
 | `FastMCP` server entrypoint (`src/trademind/mcp/server.py`) | **3. Partially implemented** | Requires optional `pip install -e ".[mcp]"`; not runtime-tested with `mcp` installed |
-| Binance Futures HTTP calls in `BinanceAdapter.fetch_futures_metrics` | **3. Partially implemented** | Uses separate `httpx.Client` without retry/throttle wrapper |
+| Binance Futures (`fetch_futures_metrics`) | **2. Implemented but mock-tested** | Routed through `BaseMarketDataAdapter._request_json` (`test_live_sell_and_binance_futures.py`) |
 | Optional FastAPI HTTP service (`trademind.api`) | **5. Broken or missing** | Planned for Phase 5; not yet implemented |

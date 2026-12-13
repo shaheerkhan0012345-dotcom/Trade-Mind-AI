@@ -147,6 +147,89 @@ def test_paper_trading_engine_and_monitoring() -> None:
 
 
 @pytest.mark.unit
+def test_paper_short_accounting_and_backtest_mtm_drawdown() -> None:
+    # Paper SHORT accounting: cash + short liability = initial_balance - fees + (entry - exit) * qty
+    paper = PaperTradingEngine(
+        initial_balance=10_000.0, fee_bps_per_side=0.0, slippage_bps_per_side=0.0
+    )
+    short_sig = TradeSignal(
+        signal_id="sig-short",
+        symbol="AAPL",
+        direction=SignalDirection.SHORT,
+        timeframe=Timeframe.H1,
+        strategy_name="trend_following",
+        entry_price=100.0,
+        stop_loss=110.0,
+        take_profit=90.0,
+        confidence=0.7,
+        risk_reward_ratio=1.0,
+        generated_at=datetime.now(tz=UTC),
+        invalidation_reason="Above 110",
+    )
+    paper.execute_signal(short_sig, quantity=10.0)
+    paper.update_market_price("AAPL", 95.0)
+    mid_rep = paper.portfolio_report()
+    assert mid_rep.unrealized_pnl == 50.0
+    assert mid_rep.total_equity == 10_050.0
+
+    # Backtest mark-to-market drawdown captures open-position dip before recovery
+    base_ts = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        OHLCVBar(
+            symbol="T",
+            timeframe=Timeframe.D1,
+            timestamp=base_ts,
+            open=100,
+            high=101,
+            low=99,
+            close=100,
+            volume=1000,
+        ),
+        OHLCVBar(
+            symbol="T",
+            timeframe=Timeframe.D1,
+            timestamp=base_ts + timedelta(days=1),
+            open=100,
+            high=101,
+            low=96,
+            close=96,
+            volume=1000,
+        ),
+        OHLCVBar(
+            symbol="T",
+            timeframe=Timeframe.D1,
+            timestamp=base_ts + timedelta(days=2),
+            open=96,
+            high=106,
+            low=95.5,
+            close=105,
+            volume=1000,
+        ),
+    ]
+    bt = BacktestEngine(
+        BacktestConfig(
+            initial_capital=10_000.0,
+            fee_bps_per_side=0.0,
+            slippage_bps_per_side=0.0,
+            spread_bps=0.0,
+            max_bar_volume_participation=1.0,
+        )
+    )
+    res = bt.run(
+        bars,
+        lambda h: (
+            BacktestOrderIntent(
+                side=OrderSide.BUY, quantity=100.0, stop_loss=90.0, take_profit=105.0
+            )
+            if len(h) == 1
+            else None
+        ),
+    )
+    # Bar 1 closes at 96 -> unrealized -400 (-4.0% drawdown) before TP hits on Bar 2
+    assert res.metrics.max_drawdown_pct >= 4.0
+
+
+@pytest.mark.unit
 def test_broker_adapters_and_authorized_live_executor() -> None:
     def alpaca_handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/v2/account":

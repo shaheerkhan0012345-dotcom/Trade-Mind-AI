@@ -3,7 +3,7 @@
 ## 1. Execution Safeguards
 - **Safe Defaults**: `ExecutionSettings.mode == "paper"` and `live_trading_enabled == False`. Setting `mode="live"` without `live_trading_enabled=True` raises `ConfigurationError`.
 - **Multi-Gate Live Authorization**: `AuthorizedLiveExecutor` requires `mode="live"`, `live_trading_enabled=True`, `explicit_user_authorization=True`, `allow_live_orders=True`, explicit `stop_loss`, and user order confirmation.
-- **SELL / Short-Selling Controls**: Distinguishes closing/reducing an existing long position from opening a short position. Short selling is blocked unless both `BrokerCapabilities.supports_short_selling` and `LiveExecutionPermissions.allow_short_selling` are `True` and margin/equity requirements are satisfied.
+- **SELL / Short-Selling Controls**: Distinguishes closing/reducing an existing long position from opening a short position. Short selling is blocked unless both `BrokerCapabilities.supports_short_selling` and `LiveExecutionPermissions.allow_short_selling` are `True` and margin/equity requirements are satisfied. These generic pre-trade checks are conservative guardrails and do **not** replace broker-specific Reg-T, exchange maintenance margin, or short-borrow availability rules.
 - **Kill Switch & Idempotency**: `activate_kill_switch()` immediately blocks all subsequent live orders; `client_order_id` deduplication prevents duplicate order submissions; uncertain broker responses are logged as `UNCERTAIN`.
 
 ## 2. Credential Handling
