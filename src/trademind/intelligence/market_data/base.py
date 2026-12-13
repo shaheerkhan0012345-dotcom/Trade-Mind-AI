@@ -152,7 +152,9 @@ class BaseMarketDataAdapter:
         *,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        client: httpx.Client | None = None,
     ) -> Any:
+        target_client = client or self._client
         merged_headers = {**self._default_headers(), **(headers or {})}
         attempt = 0
         last_error: Exception | None = None
@@ -161,7 +163,7 @@ class BaseMarketDataAdapter:
             self._throttle()
             self._last_request_monotonic = time.monotonic()
             try:
-                response = self._client.request(
+                response = target_client.request(
                     method,
                     path,
                     params=params,

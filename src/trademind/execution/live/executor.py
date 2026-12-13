@@ -6,10 +6,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from trademind.core.config import ExecutionSettings
 from trademind.core.exceptions import (
+    BrokerAdapterError,
     LiveExecutionUnauthorizedError,
     OrderValidationError,
     RiskLimitExceededError,
@@ -37,15 +38,26 @@ class LiveBrokerClient(Protocol):
     def get_order_status(self, order_id: str) -> OrderResult: ...
 
 
+class BrokerCapabilities(BaseModel):
+    """Explicit broker/exchange capabilities (safe conservative defaults)."""
+
+    supports_short_selling: bool = False
+    supports_margin: bool = False
+    short_margin_requirement: float = Field(default=1.0, gt=0.0, le=2.0)
+    max_leverage: float = Field(default=1.0, ge=1.0, le=50.0)
+
+
 class LiveExecutionPermissions(BaseModel):
     """Explicit permissions and hard order caps required before live routing."""
 
     explicit_user_authorization: bool = False
     allow_live_orders: bool = False
+    allow_short_selling: bool = False
     require_order_confirmation: bool = True
-    max_order_notional_usd: float = 10_000.0
-    max_order_quantity: float = 1_000.0
-    max_open_positions: int = 5
+    max_order_notional_usd: float = Field(default=10_000.0, gt=0.0)
+    max_order_quantity: float = Field(default=1_000.0, gt=0.0)
+    max_position_exposure_usd: float = Field(default=25_000.0, gt=0.0)
+    max_open_positions: int = Field(default=5, ge=1)
 
 
 class AuditLogEntry(BaseModel):
@@ -59,7 +71,7 @@ class AuditLogEntry(BaseModel):
 
 
 class AuthorizedLiveExecutor:
-    """Enforces 10-point safety gate before any order reaches a live broker adapter."""
+    """Enforces authorization, SELL/short collateral, exposure, and kill-switch gates."""
 
     def __init__(
         self,
@@ -67,11 +79,16 @@ class AuthorizedLiveExecutor:
         broker: LiveBrokerClient,
         settings: ExecutionSettings,
         permissions: LiveExecutionPermissions | None = None,
+        capabilities: BrokerCapabilities | None = None,
         confirmation_handler: Callable[[OrderRequest], bool] | None = None,
     ) -> None:
         self._broker = broker
         self._settings = settings
         self.permissions = permissions or LiveExecutionPermissions()
+        broker_caps = getattr(broker, "capabilities", None)
+        self.capabilities = capabilities or (
+            broker_caps if isinstance(broker_caps, BrokerCapabilities) else BrokerCapabilities()
+        )
         self._confirm = confirmation_handler
         self._kill_switch_active: bool = False
         self._submitted_client_ids: set[str] = set()
@@ -107,6 +124,92 @@ class AuthorizedLiveExecutor:
             )
         )
 
+    def _validate_account_and_exposure(
+        self,
+        order: OrderRequest,
+        *,
+        reference_price: float,
+    ) -> None:
+        bal = self._broker.get_account_balance()
+        if not isinstance(bal, dict) or "buying_power" not in bal or "equity" not in bal:
+            raise BrokerAdapterError(
+                "Broker account balance missing required fields ('equity', 'buying_power')."
+            )
+        equity = float(bal["equity"])
+        buying_power = float(bal["buying_power"])
+        if equity <= 0:
+            raise RiskLimitExceededError("Account equity must be positive for live trading.")
+
+        positions = self._broker.get_positions()
+        existing_long_qty = sum(
+            p.quantity for p in positions if p.symbol == order.symbol and p.side == OrderSide.BUY
+        )
+        existing_short_qty = sum(
+            p.quantity for p in positions if p.symbol == order.symbol and p.side == OrderSide.SELL
+        )
+        has_symbol_pos = existing_long_qty > 0 or existing_short_qty > 0
+
+        if order.side == OrderSide.BUY:
+            closing_short_qty = min(order.quantity, existing_short_qty)
+            new_long_qty = max(0.0, order.quantity - closing_short_qty)
+            if new_long_qty > 0:
+                if not has_symbol_pos and len(positions) >= self.permissions.max_open_positions:
+                    raise RiskLimitExceededError("Maximum live open positions reached.")
+                required_bp = new_long_qty * reference_price
+                if buying_power < required_bp:
+                    raise RiskLimitExceededError(
+                        "Insufficient buying power for live BUY order.",
+                        context={"required": required_bp, "buying_power": buying_power},
+                    )
+                post_exposure = (existing_long_qty + new_long_qty) * reference_price
+                if post_exposure > self.permissions.max_position_exposure_usd:
+                    raise RiskLimitExceededError(
+                        "Post-trade symbol exposure exceeds max_position_exposure_usd.",
+                        context={
+                            "post_exposure": post_exposure,
+                            "max": self.permissions.max_position_exposure_usd,
+                        },
+                    )
+        else:
+            # SELL: distinguish selling existing long vs opening/increasing short
+            closing_long_qty = min(order.quantity, existing_long_qty)
+            new_short_qty = max(0.0, order.quantity - closing_long_qty)
+            if new_short_qty > 0:
+                if not self.capabilities.supports_short_selling:
+                    raise LiveExecutionUnauthorizedError(
+                        "Broker/adapter does not support short selling for SELL order.",
+                        context={"symbol": order.symbol, "short_qty": new_short_qty},
+                    )
+                if not self.permissions.allow_short_selling:
+                    raise LiveExecutionUnauthorizedError(
+                        "Short selling is disabled in LiveExecutionPermissions.",
+                        context={"symbol": order.symbol, "short_qty": new_short_qty},
+                    )
+                if not has_symbol_pos and len(positions) >= self.permissions.max_open_positions:
+                    raise RiskLimitExceededError("Maximum live open positions reached.")
+
+                required_margin = (
+                    new_short_qty * reference_price * self.capabilities.short_margin_requirement
+                )
+                if buying_power < required_margin or equity < required_margin:
+                    raise RiskLimitExceededError(
+                        "Insufficient margin/collateral for short SELL order.",
+                        context={
+                            "required_margin": required_margin,
+                            "buying_power": buying_power,
+                            "equity": equity,
+                        },
+                    )
+                post_short_exposure = (existing_short_qty + new_short_qty) * reference_price
+                if post_short_exposure > self.permissions.max_position_exposure_usd:
+                    raise RiskLimitExceededError(
+                        "Post-trade short exposure exceeds max_position_exposure_usd.",
+                        context={
+                            "post_exposure": post_short_exposure,
+                            "max": self.permissions.max_position_exposure_usd,
+                        },
+                    )
+
     def submit_order(
         self,
         order: OrderRequest,
@@ -114,7 +217,10 @@ class AuthorizedLiveExecutor:
         reference_price: float,
         user_confirmed: bool = False,
     ) -> OrderResult:
-        """Validate all live authorization, duplicate, balance, limit, and kill-switch gates."""
+        """Validate authorization, duplicate, balance, SELL/short, and kill-switch gates."""
+        if reference_price <= 0:
+            raise OrderValidationError("reference_price must be positive.")
+
         if self._kill_switch_active:
             self._record(
                 "SUBMIT_ORDER",
@@ -180,16 +286,7 @@ class AuthorizedLiveExecutor:
                 context={"notional": est_notional, "max": self.permissions.max_order_notional_usd},
             )
 
-        # Balance & position validation
-        bal = self._broker.get_account_balance()
-        if order.side == OrderSide.BUY and bal.get("buying_power", 0.0) < est_notional:
-            raise RiskLimitExceededError(
-                "Insufficient buying power for live order.",
-                context={"required": est_notional, "buying_power": bal.get("buying_power", 0.0)},
-            )
-        positions = self._broker.get_positions()
-        if len(positions) >= self.permissions.max_open_positions:
-            raise RiskLimitExceededError("Maximum live open positions reached.")
+        self._validate_account_and_exposure(order, reference_price=reference_price)
 
         # Explicit confirmation gate
         if self.permissions.require_order_confirmation:
@@ -205,8 +302,19 @@ class AuthorizedLiveExecutor:
                 raise LiveExecutionUnauthorizedError("Explicit user order confirmation required.")
 
         self._submitted_client_ids.add(order.client_order_id)
-        result = self._broker.submit_order(order)
-        verified = self._broker.get_order_status(result.order_id)
+        try:
+            result = self._broker.submit_order(order)
+            verified = self._broker.get_order_status(result.order_id)
+        except Exception as exc:
+            self._record(
+                "SUBMIT_ORDER",
+                order,
+                authorized=True,
+                outcome="UNCERTAIN",
+                details=f"Broker submission/verification failed: {exc}",
+            )
+            raise
+
         self._record(
             "SUBMIT_ORDER",
             order,

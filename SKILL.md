@@ -81,8 +81,8 @@ When a user asks for market analysis, a trade setup, or execution support:
      excessive account risk, or conflicting high-impact macro event rules).
 5. **Execute Only Within Authorized Mode**
    - Route simulated orders through the Paper Trading engine by default.
-   - Live execution requires `TRADEMIND_EXECUTION_MODE=live`,
-     `TRADEMIND_LIVE_TRADING_ENABLED=true`, and explicit user confirmation.
+   - Live execution requires `TRADEMIND_EXECUTION__MODE=live`,
+     `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=true`, and explicit user confirmation.
 
 ---
 

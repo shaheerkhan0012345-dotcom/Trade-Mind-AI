@@ -152,33 +152,35 @@ class BinanceAdapter(BaseMarketDataAdapter):
         )
 
     def fetch_futures_metrics(self, symbol: str) -> CryptoMarketMetrics:
-        """Fetch USDS-M open interest and latest funding rate."""
+        """Fetch USDS-M open interest and latest funding rate via shared HTTP retry layer."""
         clean_symbol = self._normalize_symbol(self._validate_symbol(symbol))
-        oi_resp = self._futures_client.get(
+        oi_data = self._request_json(
+            "GET",
             "/fapi/v1/openInterest",
             params={"symbol": clean_symbol},
-            headers=self._default_headers(),
+            client=self._futures_client,
         )
-        if oi_resp.status_code >= 400:
+        if not isinstance(oi_data, dict) or "openInterest" not in oi_data:
             raise MarketDataError(
-                f"Binance futures openInterest failed with HTTP {oi_resp.status_code}.",
+                "Unexpected Binance futures openInterest payload.",
                 context={"symbol": clean_symbol},
             )
-        oi_data = oi_resp.json()
 
-        fr_resp = self._futures_client.get(
+        fr_list = self._request_json(
+            "GET",
             "/fapi/v1/fundingRate",
             params={"symbol": clean_symbol, "limit": 1},
-            headers=self._default_headers(),
+            client=self._futures_client,
         )
-        if fr_resp.status_code >= 400:
+        if not isinstance(fr_list, list):
             raise MarketDataError(
-                f"Binance futures fundingRate failed with HTTP {fr_resp.status_code}.",
+                "Unexpected Binance futures fundingRate payload.",
                 context={"symbol": clean_symbol},
             )
-        fr_list = fr_resp.json()
         latest_fr = (
-            float(fr_list[-1]["fundingRate"]) if isinstance(fr_list, list) and fr_list else None
+            float(fr_list[-1]["fundingRate"])
+            if fr_list and isinstance(fr_list[-1], dict) and "fundingRate" in fr_list[-1]
+            else None
         )
         mark_or_quote = self.fetch_quote(clean_symbol)
         ts = normalize_timestamp(

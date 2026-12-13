@@ -15,6 +15,7 @@ from trademind.core.models import (
     OrderStatus,
     Position,
 )
+from trademind.execution.live.executor import BrokerCapabilities
 
 _ALPACA_STATUS_MAP: dict[str, OrderStatus] = {
     "new": OrderStatus.SUBMITTED,
@@ -38,6 +39,8 @@ class AlpacaBrokerAdapter:
         api_secret: str,
         paper: bool = True,
         read_only: bool = True,
+        supports_short_selling: bool = False,
+        supports_margin: bool = False,
         timeout_seconds: float = 15.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -45,6 +48,11 @@ class AlpacaBrokerAdapter:
             raise BrokerAdapterError("Alpaca adapter requires non-empty api_key and api_secret.")
         self.paper = paper
         self.read_only = read_only
+        self.capabilities = BrokerCapabilities(
+            supports_short_selling=supports_short_selling,
+            supports_margin=supports_margin,
+            short_margin_requirement=0.5 if supports_margin else 1.0,
+        )
         base_url = "https://paper-api.alpaca.markets" if paper else "https://api.alpaca.markets"
         self._client = httpx.Client(
             base_url=base_url,

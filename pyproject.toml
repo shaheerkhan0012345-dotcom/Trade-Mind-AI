@@ -66,7 +66,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 addopts = "-ra -q --strict-markers"
 markers = [
     "unit: Fast unit tests with no external network or I/O dependencies",

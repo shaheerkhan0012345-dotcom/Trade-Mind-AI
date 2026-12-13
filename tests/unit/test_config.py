@@ -45,3 +45,23 @@ def test_env_overrides_and_secret_collection(monkeypatch: pytest.MonkeyPatch) ->
     assert "super-secret-key-123" in settings.collected_secrets()
     # SecretStr should not leak raw secret in repr
     assert "super-secret-key-123" not in repr(settings.market_data)
+
+
+@pytest.mark.unit
+def test_execution_nested_env_vars_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Single-underscore legacy typos must NOT enable live mode
+    monkeypatch.setenv("TRADEMIND_EXECUTION_MODE", "live")
+    monkeypatch.setenv("TRADEMIND_LIVE_TRADING_ENABLED", "true")
+    safe_settings = get_settings()
+    assert safe_settings.execution.mode == "paper"
+    assert safe_settings.execution.live_trading_enabled is False
+
+    # Nested double-underscore delimiter is the actual pydantic-settings format
+    from trademind.core.config import reset_settings_cache
+
+    reset_settings_cache()
+    monkeypatch.setenv("TRADEMIND_EXECUTION__MODE", "live")
+    monkeypatch.setenv("TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED", "true")
+    live_settings = get_settings()
+    assert live_settings.execution.mode == "live"
+    assert live_settings.execution.live_trading_enabled is True

@@ -3,7 +3,13 @@
 from trademind.execution.live.executor import (
     AuditLogEntry,
     AuthorizedLiveExecutor,
+    BrokerCapabilities,
     LiveExecutionPermissions,
 )
 
-__all__ = ["AuditLogEntry", "AuthorizedLiveExecutor", "LiveExecutionPermissions"]
+__all__ = [
+    "AuditLogEntry",
+    "AuthorizedLiveExecutor",
+    "BrokerCapabilities",
+    "LiveExecutionPermissions",
+]

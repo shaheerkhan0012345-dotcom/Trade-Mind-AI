@@ -12,6 +12,7 @@ from trademind.core.models import (
     OrderStatus,
     Position,
 )
+from trademind.execution.live.executor import BrokerCapabilities
 
 
 class CCXTClientLike(Protocol):
@@ -53,12 +54,18 @@ class CCXTBrokerAdapter:
         *,
         sandbox: bool = True,
         read_only: bool = True,
+        supports_short_selling: bool = False,
         quote_currency: str = "USDT",
     ) -> None:
         self._client = client
         self.sandbox = sandbox
         self.read_only = read_only
         self.quote_currency = quote_currency
+        self.capabilities = BrokerCapabilities(
+            supports_short_selling=supports_short_selling,
+            supports_margin=supports_short_selling,
+            short_margin_requirement=1.0,
+        )
         if sandbox:
             self._client.set_sandbox_mode(True)
 
