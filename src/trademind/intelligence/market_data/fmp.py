@@ -135,6 +135,9 @@ class FMPAdapter(BaseMarketDataAdapter):
         symbol: str,
         timeframe: Timeframe,
         limit: int = 100,
+        *,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
     ) -> list[OHLCVBar]:
         """Fetch historical daily OHLCV bars from GET /stable/historical-price-eod/full."""
         if timeframe != Timeframe.D1:
@@ -152,19 +155,25 @@ class FMPAdapter(BaseMarketDataAdapter):
                 "FMP historical EOD returned no data.", context={"symbol": clean_symbol}
             )
 
-        bars = [
-            OHLCVBar(
-                symbol=clean_symbol,
-                timeframe=Timeframe.D1,
-                timestamp=normalize_timestamp(str(r["date"])),
-                open=float(r["open"]),
-                high=float(r["high"]),
-                low=float(r["low"]),
-                close=float(r["close"]),
-                volume=float(r.get("volume", 0.0)),
+        bars: list[OHLCVBar] = []
+        for r in sorted(rows, key=lambda x: str(x["date"])):
+            ts = normalize_timestamp(str(r["date"]))
+            if start_time is not None and ts < start_time.astimezone(UTC):
+                continue
+            if end_time is not None and ts > end_time.astimezone(UTC):
+                continue
+            bars.append(
+                OHLCVBar(
+                    symbol=clean_symbol,
+                    timeframe=Timeframe.D1,
+                    timestamp=ts,
+                    open=float(r["open"]),
+                    high=float(r["high"]),
+                    low=float(r["low"]),
+                    close=float(r["close"]),
+                    volume=float(r.get("volume", 0.0)),
+                )
             )
-            for r in sorted(rows, key=lambda x: str(x["date"]))
-        ]
         return bars[-validated_limit:]
 
     def health_check(self) -> ProviderHealthStatus:

@@ -18,11 +18,17 @@ from trademind.intelligence.analysis import (
     TechnicalAnalysisReport,
     prepare_closed_bars,
 )
+from trademind.intelligence.calendar import CalendarEventDetail, assess_event_impact
 from trademind.intelligence.market_data.schemas import (
     EquityFundamentals,
     MarketQuote,
 )
-from trademind.intelligence.news import NewsProcessor, ProcessedNewsItem, RawNewsArticle
+from trademind.intelligence.news import (
+    NewsProcessor,
+    ProcessedNewsItem,
+    RawNewsArticle,
+    SentimentLabel,
+)
 from trademind.intelligence.strategy.schemas import (
     AnalysisRequest,
     DecisionReport,
@@ -69,6 +75,7 @@ class CentralIntelligenceEngine:
         raw_news: list[RawNewsArticle] | None = None,
         calendar_events: list[EconomicEvent] | None = None,
         fundamentals: EquityFundamentals | None = None,
+        data_quality: str = "verified",
     ) -> DecisionReport:
         """Execute steps 1-18 and produce a structured, non-overconfident DecisionReport."""
         # Step 1: Validate request
@@ -116,11 +123,13 @@ class CentralIntelligenceEngine:
         )
         htf_tf = request.higher_timeframe or _HTF_DEFAULT_MAP[request.timeframe]
         htf_bias: SignalDirection | None = None
+        timeframes_analyzed = [request.timeframe.value]
         if htf_bars:
             htf_report = self._analysis.analyze_report(
                 request.symbol, htf_tf, htf_bars, as_of=ref_time
             )
             htf_bias = htf_report.market_structure.direction_bias
+            timeframes_analyzed.append(htf_tf.value)
             observed_facts.append(
                 f"HTF ({htf_tf.value}) closed bars={htf_report.bars_analyzed}, "
                 f"regime={htf_report.trend.value}."
@@ -129,6 +138,20 @@ class CentralIntelligenceEngine:
             missing_info.append(
                 f"Higher-timeframe ({htf_tf.value}) candles not provided; HTF alignment unverified."
             )
+
+        ltf_bias = ltf_report.market_structure.direction_bias
+        if htf_bias is None:
+            htf_alignment = "unverified"
+            mtf_agreement_score = 0.5
+        elif htf_bias == SignalDirection.NEUTRAL or ltf_bias == SignalDirection.NEUTRAL:
+            htf_alignment = "neutral"
+            mtf_agreement_score = 0.6
+        elif htf_bias == ltf_bias:
+            htf_alignment = "aligned"
+            mtf_agreement_score = 1.0
+        else:
+            htf_alignment = "conflicting"
+            mtf_agreement_score = 0.2
 
         observed_facts.append(
             f"LTF ({request.timeframe.value}) closed bars={ltf_report.bars_analyzed}, "
@@ -150,34 +173,98 @@ class CentralIntelligenceEngine:
                 "indicates thin liquidity."
             )
 
-        # Step 5 & 14: News Retrieval & Impact
+        # Step 5 & 14: News Retrieval & Impact (Phase 13.2 asset-relevant + freshness filtered)
         processed_news: list[ProcessedNewsItem] = []
+        relevant_news: list[ProcessedNewsItem] = []
+        news_context: list[str] = []
+        news_sentiment_score: float | None = None
+        news_conflicting = False
         if raw_news:
             processed_news = self._news.process(
-                raw_news, now=ref_time, bars_by_symbol={request.symbol: closed_ltf}
+                raw_news,
+                now=ref_time,
+                bars_by_symbol={request.symbol: closed_ltf},
+                target_symbol=request.symbol,
+                target_asset_class=request.market,
+                filter_stale=True,
             )
-            for item in processed_news[:3]:
-                observed_facts.append(
-                    f"News ({item.publisher}, {item.importance.value}): {item.headline}"
+            relevant_news = [
+                item
+                for item in processed_news
+                if item.relevance_score >= 0.45
+                and (
+                    request.market in item.market_classes
+                    or any(
+                        a.upper() in request.symbol.upper() or request.symbol.upper() in a.upper()
+                        for a in item.extracted_assets
+                    )
+                )
+            ]
+            if relevant_news:
+                news_sentiment_score = round(
+                    sum(n.sentiment_score * n.relevance_score for n in relevant_news)
+                    / max(sum(n.relevance_score for n in relevant_news), 1e-9),
+                    4,
+                )
+                has_bull = any(n.sentiment_label == SentimentLabel.BULLISH for n in relevant_news)
+                has_bear = any(n.sentiment_label == SentimentLabel.BEARISH for n in relevant_news)
+                news_conflicting = has_bull and has_bear
+                for item in relevant_news[:3]:
+                    summary_line = (
+                        f"News ({item.publisher}, {item.event_type.value}, "
+                        f"rel={item.relevance_score:.2f}, {item.sentiment_label.value}): "
+                        f"{item.headline}"
+                    )
+                    observed_facts.append(summary_line)
+                    news_context.append(summary_line)
+            else:
+                missing_info.append(
+                    "No fresh, asset-relevant financial news matched this instrument."
                 )
         else:
             missing_info.append("Financial news feed not provided.")
 
-        # Step 6: Economic Calendar & Event-Risk Blackout
+        # Step 6: Economic Calendar & Event-Risk Blackout (Phase 13.2 impact intelligence)
         event_blackout = False
+        economic_event_context: list[str] = []
         blackout_window = (
             timedelta(hours=2)
             if request.trading_style.value in ("swing", "position")
             else timedelta(minutes=30)
         )
         if calendar_events:
+            sym_upper = request.symbol.upper()
             for ev in calendar_events:
                 ev_ts = (
                     ev.scheduled_at.astimezone(UTC)
                     if ev.scheduled_at.tzinfo
                     else ev.scheduled_at.replace(tzinfo=UTC)
                 )
-                if ev.impact == EventImpact.HIGH and abs(ev_ts - ref_time) <= blackout_window:
+                detail = CalendarEventDetail(
+                    id=ev.id,
+                    title=ev.title,
+                    country=ev.country,
+                    currency=ev.currency,
+                    scheduled_at_utc=ev_ts,
+                    impact=ev.impact,
+                    previous=ev.previous,
+                    forecast=ev.forecast,
+                    actual=ev.actual,
+                )
+                assessed = assess_event_impact(detail, target_asset=request.symbol, now=ref_time)
+                eff_impact = assessed.impact_classification or ev.impact
+                economic_event_context.append(
+                    f"{ev.title} ({ev.currency}, {eff_impact.value}): {assessed.impact_explanation}"
+                )
+                ccy_relevant = ev.currency.upper() in sym_upper or (
+                    ev.currency.upper() == "USD"
+                    and request.market.value in ("crypto", "commodity", "equity", "index")
+                )
+                if (
+                    eff_impact == EventImpact.HIGH
+                    and ccy_relevant
+                    and abs(ev_ts - ref_time) <= blackout_window
+                ):
                     event_blackout = True
                     no_trade_conditions.append(
                         f"High-impact calendar event '{ev.title}' ({ev.currency}) "
@@ -362,6 +449,19 @@ class CentralIntelligenceEngine:
             risk_notes=risk_notes,
         )
 
+        momentum_score = (
+            1.0
+            if mom_bias != SignalDirection.NEUTRAL and mom_bias == struct_bias
+            else (0.5 if mom_bias == SignalDirection.NEUTRAL else 0.2)
+        )
+        volume_score = round(min(1.0, max(0.0, ltf_report.volume.relative_volume / 1.5)), 4)
+        atr_pct = (atr_val / last_close * 100.0) if (atr_val and last_close > 0) else None
+        volatility_score = (
+            1.0
+            if (atr_pct is not None and atr_pct <= 3.5)
+            else (0.6 if atr_pct is not None else 0.5)
+        )
+
         return DecisionReport(
             request=request,
             decision=final_decision,
@@ -375,4 +475,18 @@ class CentralIntelligenceEngine:
             no_trade_conditions=no_trade_conditions,
             risk_assessment=risk_calc,
             reasoning=reasoning,
+            timeframes_analyzed=timeframes_analyzed,
+            htf_alignment=htf_alignment,
+            indicators_calculated=dict(ltf_report.indicator_readings),
+            news_context=news_context,
+            economic_event_context=economic_event_context,
+            news_available=bool(relevant_news),
+            news_sentiment_score=news_sentiment_score,
+            news_conflicting=news_conflicting,
+            event_blackout_active=event_blackout,
+            data_quality=data_quality,
+            mtf_agreement_score=mtf_agreement_score,
+            momentum_score=momentum_score,
+            volume_score=volume_score,
+            volatility_score=volatility_score,
         )

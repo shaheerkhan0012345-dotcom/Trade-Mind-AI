@@ -77,6 +77,10 @@ class BinanceAdapter(BaseMarketDataAdapter):
         symbol: str,
         timeframe: Timeframe,
         limit: int = 100,
+        *,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        exclude_forming: bool = False,
     ) -> list[OHLCVBar]:
         """Fetch Spot OHLCV candles from GET /api/v3/klines with pagination."""
         clean_symbol = self._normalize_symbol(self._validate_symbol(symbol))
@@ -84,7 +88,11 @@ class BinanceAdapter(BaseMarketDataAdapter):
         interval = _BINANCE_INTERVALS[timeframe]
 
         bars: list[OHLCVBar] = []
-        end_time_ms: int | None = None
+        start_ms = int(start_time.astimezone(UTC).timestamp() * 1000) if start_time else None
+        end_time_ms: int | None = (
+            int(end_time.astimezone(UTC).timestamp() * 1000) if end_time else None
+        )
+        now_ms = int(datetime.now(tz=UTC).timestamp() * 1000)
 
         while len(bars) < total_limit:
             batch_size = min(1000, total_limit - len(bars))
@@ -93,6 +101,8 @@ class BinanceAdapter(BaseMarketDataAdapter):
                 "interval": interval,
                 "limit": batch_size,
             }
+            if start_ms is not None:
+                params["startTime"] = start_ms
             if end_time_ms is not None:
                 params["endTime"] = end_time_ms
 
@@ -100,23 +110,28 @@ class BinanceAdapter(BaseMarketDataAdapter):
             if not isinstance(raw, list) or not raw:
                 break
 
-            batch_bars = [
-                OHLCVBar(
-                    symbol=clean_symbol,
-                    timeframe=timeframe,
-                    timestamp=normalize_timestamp(int(row[0])),
-                    open=float(row[1]),
-                    high=float(row[2]),
-                    low=float(row[3]),
-                    close=float(row[4]),
-                    volume=float(row[5]),
+            batch_bars: list[OHLCVBar] = []
+            for row in raw:
+                if exclude_forming and len(row) > 6 and int(row[6]) > now_ms:
+                    continue
+                batch_bars.append(
+                    OHLCVBar(
+                        symbol=clean_symbol,
+                        timeframe=timeframe,
+                        timestamp=normalize_timestamp(int(row[0])),
+                        open=float(row[1]),
+                        high=float(row[2]),
+                        low=float(row[3]),
+                        close=float(row[4]),
+                        volume=float(row[5]),
+                    )
                 )
-                for row in raw
-            ]
             bars = batch_bars + bars if end_time_ms is not None else batch_bars
             if len(raw) < batch_size:
                 break
             earliest_open_ms = int(raw[0][0])
+            if start_ms is not None and earliest_open_ms <= start_ms:
+                break
             end_time_ms = earliest_open_ms - 1
 
         return bars[-total_limit:]

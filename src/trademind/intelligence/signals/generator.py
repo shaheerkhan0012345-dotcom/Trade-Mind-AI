@@ -43,27 +43,74 @@ def _evaluate_confidence(
     min_rr: float,
     news_items: list[ProcessedNewsItem] | None,
 ) -> ConfidenceAssessment:
-    factors: dict[str, float] = {}
-    factors["strategy_fit"] = (
-        report.strategy_evaluations[0].fit_score if report.strategy_evaluations else 0.0
-    )
-    factors["risk_reward"] = 1.0 if (rr is not None and rr >= min_rr) else 0.0
-    factors["data_quality"] = 1.0 if not report.no_trade_conditions else 0.2
-    factors["evidence_balance"] = (
+    """Compute transparent, non-double-counted evidence-alignment confidence in [0, 1]."""
+    strat_fit = report.strategy_evaluations[0].fit_score if report.strategy_evaluations else 0.0
+    mtf_score = report.mtf_agreement_score if report.mtf_agreement_score is not None else 0.5
+    mom_s = report.momentum_score if report.momentum_score is not None else 0.5
+    vol_s = report.volume_score if report.volume_score is not None else 0.5
+    mom_vol = round((mom_s + vol_s) / 2.0, 4)
+
+    rr_s = 1.0 if (rr is not None and rr >= min_rr) else 0.0
+    volat_s = report.volatility_score if report.volatility_score is not None else 0.5
+    volat_rr = round((rr_s + volat_s) / 2.0, 4)
+
+    data_qual = (
         1.0
-        if report.evidence and not report.contradictory_evidence
-        else (0.6 if report.evidence else 0.0)
+        if report.data_quality in ("verified", "fresh_verified", "unknown")
+        and not report.no_trade_conditions
+        else 0.35
     )
-    factors["news_alignment"] = 0.8 if news_items else 0.5
+
+    # Missing news is NOT treated as neutral positive evidence
+    if report.news_available and report.news_sentiment_score is not None:
+        if report.decision == TradeDecision.LONG:
+            news_rel = round(max(0.0, min(1.0, 0.5 + 0.5 * report.news_sentiment_score)), 4)
+        elif report.decision == TradeDecision.SHORT:
+            news_rel = round(max(0.0, min(1.0, 0.5 - 0.5 * report.news_sentiment_score)), 4)
+        else:
+            news_rel = 0.0
+    elif news_items:
+        avg_sent = sum(n.sentiment_score for n in news_items) / len(news_items)
+        news_rel = round(max(0.0, min(1.0, 0.5 + 0.5 * abs(avg_sent))), 4)
+    else:
+        news_rel = 0.0
+
+    event_risk = 0.0 if report.event_blackout_active else 1.0
+    conflict_penalty = -0.10 if (report.contradictory_evidence or report.news_conflicting) else 0.0
+
+    factors: dict[str, float] = {
+        "strategy_fit": strat_fit,
+        "trend_mtf_alignment": mtf_score,
+        "momentum_volume": mom_vol,
+        "volatility_rr": volat_rr,
+        "data_quality": data_qual,
+        "news_relevance": news_rel,
+        "event_risk": event_risk,
+        "conflict_penalty": conflict_penalty,
+    }
 
     if report.decision == TradeDecision.NO_TRADE:
         return ConfidenceAssessment(
             score=0.0,
             tier=ConfidenceTier.NONE,
             quality_factors=factors,
+            calibration_note=(
+                "NO_TRADE: confidence is 0.0. Confidence is an evidence-alignment score, "
+                "NOT a calibrated historical win probability."
+            ),
         )
 
-    score = round(sum(factors.values()) / len(factors), 4)
+    weighted = (
+        0.25 * strat_fit
+        + 0.20 * mtf_score
+        + 0.15 * mom_vol
+        + 0.15 * volat_rr
+        + 0.10 * data_qual
+        + 0.10 * news_rel
+        + 0.05 * event_risk
+        + conflict_penalty
+    )
+    score = round(min(1.0, max(0.0, weighted)), 4)
     if score >= 0.78:
         tier = ConfidenceTier.HIGH
     elif score >= 0.55:
@@ -71,10 +118,19 @@ def _evaluate_confidence(
     else:
         tier = ConfidenceTier.LOW
 
+    news_note = (
+        "news_relevance included"
+        if (report.news_available or news_items)
+        else "news missing (0.0 contribution)"
+    )
     return ConfidenceAssessment(
         score=score,
         tier=tier,
         quality_factors=factors,
+        calibration_note=(
+            f"Weighted evidence-alignment score ({news_note}); "
+            "NOT a calibrated historical win probability."
+        ),
     )
 
 

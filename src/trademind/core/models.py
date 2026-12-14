@@ -62,6 +62,7 @@ class OrderStatus(StrEnum):
     PARTIALLY_FILLED = "partially_filled"
     CANCELLED = "cancelled"
     REJECTED = "rejected"
+    EXPIRED = "expired"
 
 
 class EventImpact(StrEnum):

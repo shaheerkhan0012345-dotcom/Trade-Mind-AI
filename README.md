@@ -27,8 +27,8 @@
 
 - **Getting Started**: [Quickstart](docs/QUICKSTART.md) | [Installation](docs/INSTALLATION.md) | [API Setup](docs/API_SETUP.md) | [Integrations](docs/INTEGRATIONS.md)
 - **Architecture & Modules**: [Architecture](docs/ARCHITECTURE.md) | [Trading Knowledge Guide](docs/TRADING_KNOWLEDGE_GUIDE.md) | [Signal Format](docs/SIGNAL_FORMAT.md)
-- **Risk & Execution**: [Risk Management](docs/RISK_MANAGEMENT.md) | [Backtesting](docs/BACKTESTING.md) | [Paper Trading](docs/PAPER_TRADING.md)
-- **Release & Governance**: [Feature Checklist](docs/FEATURE_CHECKLIST.md) | [Roadmap](DEVELOPMENT_ROADMAP.md) | [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md)
+- **Risk & Execution**: [Risk Management](docs/RISK_MANAGEMENT.md) | [Backtesting](docs/BACKTESTING.md) | [Paper Trading](docs/PAPER_TRADING.md) | [Paper Trading Validation Guide](docs/PAPER_TRADING_GUIDE.md) | [Data Quality](docs/DATA_QUALITY_GUIDE.md) | [Signal Performance](docs/SIGNAL_PERFORMANCE_GUIDE.md)
+- **Release & Verification**: [Feature Checklist](docs/FEATURE_CHECKLIST.md) | [Real API Verification](docs/REAL_API_VERIFICATION.md) | [Phase 13 Report](docs/PHASE_13_IMPLEMENTATION_REPORT.md) | [Roadmap](DEVELOPMENT_ROADMAP.md) | [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md)
 
 ---
 

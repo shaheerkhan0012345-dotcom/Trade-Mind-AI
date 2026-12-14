@@ -17,7 +17,8 @@ mock-tested external APIs and unimplemented optional extras.
 | **3 Rulebooks (`rules/`) & `FileSystemKnowledgeRepository`** | Fully Implemented | Tested (integration) | `analysis`, `signal_generation`, `risk_management` |
 | **Platform Installer (`scripts/install_skill.py`)** | Fully Implemented | Tested (unit + dry-run) | Claude Code, Codex, Antigravity, Gemini CLI, Claude.ai ZIP |
 | **Core Config, Exceptions, Logging & Secret Redaction** | Fully Implemented | Tested (unit) | `SecretStr` + `SecretRedactionFilter` |
-| **Market Data: Binance, CoinGecko, Alpha Vantage, Finnhub, FMP** | Implemented | **Tested using mock data** | Built from official docs; not live-tested |
+| **Market Data: Binance (Public), CoinGecko (Public), Official Fed RSS** | Fully Implemented | **Verified live** (`trademind doctor` + `test_live_providers.py`) | Public endpoints work without API keys |
+| **Market Data: Alpha Vantage, Finnhub, FMP** | Implemented | **Tested using mock data** | Require user API keys for live testing |
 | **Multi-Market Analytics (FX Pips/Lots/Sessions, Crypto Funding/Peg, Commodities)** | Fully Implemented | Tested (unit) | Pure deterministic calculations |
 | **TTL Cache (`TTLCache`) & Freshness Enforcement** | Fully Implemented | Tested (unit) | Cached data always marked `CACHED` |
 | **16 Technical Indicators (`SMA`..`PSAR`)** | Fully Implemented | Tested (unit) | Independently verified formulas |

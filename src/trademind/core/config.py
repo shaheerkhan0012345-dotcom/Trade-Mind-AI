@@ -17,6 +17,9 @@ class LoggingSettings(BaseModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     format: Literal["text", "json"] = "text"
     redact_secrets: bool = True
+    file_path: str | None = None
+    max_bytes: int = Field(default=5_000_000, ge=1024)
+    backup_count: int = Field(default=5, ge=1, le=50)
 
 
 class MarketDataSettings(BaseModel):
@@ -65,6 +68,8 @@ class ExecutionSettings(BaseModel):
     broker_api_secret: SecretStr | None = None
     broker_base_url: str | None = None
     initial_paper_balance: float = Field(default=100_000.0, gt=0.0)
+    simulated_fee_bps: float = Field(default=5.0, ge=0.0, le=100.0)
+    simulated_slippage_bps: float = Field(default=3.0, ge=0.0, le=100.0)
     default_currency: str = Field(default="USD", min_length=3, max_length=10)
 
     @model_validator(mode="after")
@@ -75,6 +80,16 @@ class ExecutionSettings(BaseModel):
                 context={"mode": self.mode, "live_trading_enabled": self.live_trading_enabled},
             )
         return self
+
+
+class MonitoringSettings(BaseModel):
+    """Controlled paper-trading monitor & data freshness settings."""
+
+    enabled: bool = False
+    paper_execution_enabled: bool = False
+    poll_interval_seconds: int = Field(default=60, ge=5, le=86_400)
+    max_candle_age_seconds: int = Field(default=7_200, ge=60, le=604_800)
+    state_dir: str = "data"
 
 
 class Settings(BaseSettings):
@@ -89,6 +104,7 @@ class Settings(BaseSettings):
     calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     risk: RiskSettings = Field(default_factory=RiskSettings)
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
+    monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
 
     model_config = SettingsConfigDict(
         env_prefix="TRADEMIND_",

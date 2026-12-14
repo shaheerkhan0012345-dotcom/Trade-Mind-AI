@@ -2,6 +2,15 @@
 
 All notable changes to TradeMind AI will be documented in this file.
 
+## [0.2.0] — 2026-12-13 (Phase 13)
+
+### Added
+- **Provider Capabilities & Data Normalization**: `ProviderCapabilities`, `MarketDataNormalizer`, `NormalizedCandle`, and `DataQualityTier` (`FRESH_VERIFIED`, `FRESH_PARTIAL`, `STALE`, `MISSING`, `INVALID`).
+- **Enhanced Paper Trading & Persistence**: Limit/stop order simulation, order cancellation, partial fills, position reduction, duplicate signal protection, and JSON state persistence (`save_state` / `load_state`).
+- **Signal Tracking & Performance Analytics**: `SignalTracker` (chronological MFE/MAE, `AMBIGUOUS_SL_TP` conservative tie-breaker, JSON persistence) and `PerformanceAnalyticsEngine` (reproducible metrics separated by backtest/paper/live with small-sample caveats).
+- **Automated Monitor & CLI**: `PaperTradingMonitorRunner` and `python -m trademind` (`doctor`, `paper`, `performance`).
+- **Live Public Endpoint Verification**: `BinanceAdapter`, `CoinGeckoAdapter`, and `OfficialRSSNewsAdapter` verified live via `trademind doctor` and opt-in `tests/integration/test_live_providers.py`.
+
 ## [0.1.1] — 2026-12-13
 
 ### Fixed

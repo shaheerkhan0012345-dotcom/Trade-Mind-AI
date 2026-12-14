@@ -57,6 +57,9 @@ mcp = [
     "mcp>=1.0",
 ]
 
+[project.scripts]
+trademind = "trademind.cli:main"
+
 [project.urls]
 Documentation = "https://github.com/trademind-ai/trademind-ai#readme"
 Source = "https://github.com/trademind-ai/trademind-ai"

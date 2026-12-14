@@ -75,6 +75,9 @@ class AlphaVantageAdapter(BaseMarketDataAdapter):
         symbol: str,
         timeframe: Timeframe,
         limit: int = 100,
+        *,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
     ) -> list[OHLCVBar]:
         """Fetch daily equity OHLCV bars via TIME_SERIES_DAILY."""
         if timeframe != Timeframe.D1:
@@ -84,7 +87,7 @@ class AlphaVantageAdapter(BaseMarketDataAdapter):
             )
         clean_symbol = self._validate_symbol(symbol).upper()
         validated_limit = self._validate_limit(limit, min_val=1, max_val=5000)
-        outputsize = "full" if validated_limit > 100 else "compact"
+        outputsize = "full" if (validated_limit > 100 or start_time is not None) else "compact"
 
         payload = self._query("TIME_SERIES_DAILY", symbol=clean_symbol, outputsize=outputsize)
         series = payload.get("Time Series (Daily)")
@@ -95,11 +98,16 @@ class AlphaVantageAdapter(BaseMarketDataAdapter):
 
         bars: list[OHLCVBar] = []
         for date_str, values in sorted(series.items()):
+            ts = normalize_timestamp(date_str)
+            if start_time is not None and ts < start_time.astimezone(UTC):
+                continue
+            if end_time is not None and ts > end_time.astimezone(UTC):
+                continue
             bars.append(
                 OHLCVBar(
                     symbol=clean_symbol,
                     timeframe=Timeframe.D1,
-                    timestamp=normalize_timestamp(date_str),
+                    timestamp=ts,
                     open=float(values["1. open"]),
                     high=float(values["2. high"]),
                     low=float(values["3. low"]),

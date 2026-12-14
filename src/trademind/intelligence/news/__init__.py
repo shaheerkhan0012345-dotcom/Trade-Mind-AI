@@ -1,7 +1,14 @@
 """Layer 2: Global Financial News Intelligence adapters, processor, and briefings."""
 
 from trademind.intelligence.news.analyzer import NewsBriefingGenerator, build_news_analysis
-from trademind.intelligence.news.processor import NewsProcessor, classify_credibility
+from trademind.intelligence.news.processor import (
+    NewsProcessor,
+    classify_credibility,
+    classify_financial_event,
+    compute_relevance_score,
+    normalize_url,
+    score_asset_sentiment,
+)
 from trademind.intelligence.news.providers import (
     FinnhubNewsAdapter,
     FMPNewsAdapter,
@@ -10,6 +17,7 @@ from trademind.intelligence.news.providers import (
     OfficialRSSNewsAdapter,
 )
 from trademind.intelligence.news.schemas import (
+    FinancialEventType,
     NewsAnalysisReport,
     NewsBriefing,
     NewsCategory,
@@ -18,9 +26,11 @@ from trademind.intelligence.news.schemas import (
     SentimentLabel,
     SourceCredibilityTier,
 )
+from trademind.intelligence.news.store import NewsStore
 
 __all__ = [
     "FMPNewsAdapter",
+    "FinancialEventType",
     "FinnhubNewsAdapter",
     "MarketNewsAPIAdapter",
     "NewsAPIAdapter",
@@ -29,6 +39,7 @@ __all__ = [
     "NewsBriefingGenerator",
     "NewsCategory",
     "NewsProcessor",
+    "NewsStore",
     "OfficialRSSNewsAdapter",
     "ProcessedNewsItem",
     "RawNewsArticle",
@@ -36,4 +47,8 @@ __all__ = [
     "SourceCredibilityTier",
     "build_news_analysis",
     "classify_credibility",
+    "classify_financial_event",
+    "compute_relevance_score",
+    "normalize_url",
+    "score_asset_sentiment",
 ]

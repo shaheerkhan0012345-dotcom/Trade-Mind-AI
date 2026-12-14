@@ -67,8 +67,15 @@ class StrategyEvaluationResult(BaseModel):
     strategy: StrategyDefinition
     eligible: bool
     fit_score: float = Field(ge=0.0, le=1.0)
+    direction: TradeDecision = TradeDecision.NO_TRADE
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    suggested_entry: float | None = None
+    suggested_stop_loss: float | None = None
+    suggested_take_profit: float | None = None
+    risk_reward_ratio: float | None = None
     matched_conditions: list[str] = Field(default_factory=list)
     failed_conditions: list[str] = Field(default_factory=list)
+    rejection_reasons: list[str] = Field(default_factory=list)
     rejection_reason: str | None = None
 
 
@@ -117,6 +124,20 @@ class DecisionReport(BaseModel):
     no_trade_conditions: list[str] = Field(default_factory=list)
     risk_assessment: RiskCalculation
     reasoning: ReasoningBreakdown
+    timeframes_analyzed: list[str] = Field(default_factory=list)
+    htf_alignment: str = "unverified"
+    indicators_calculated: dict[str, float] = Field(default_factory=dict)
+    news_context: list[str] = Field(default_factory=list)
+    economic_event_context: list[str] = Field(default_factory=list)
+    news_available: bool = False
+    news_sentiment_score: float | None = None
+    news_conflicting: bool = False
+    event_blackout_active: bool = False
+    data_quality: str = "unknown"
+    mtf_agreement_score: float | None = None
+    momentum_score: float | None = None
+    volume_score: float | None = None
+    volatility_score: float | None = None
     disclaimer: str = (
         "Analytical output is probabilistic and does not guarantee performance or profitability."
     )

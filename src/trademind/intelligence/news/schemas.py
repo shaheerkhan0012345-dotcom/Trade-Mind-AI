@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -17,6 +17,25 @@ class NewsCategory(StrEnum):
     COMMODITIES = "commodities"
     REGULATORY = "regulatory"
     GENERAL = "general"
+
+
+class FinancialEventType(StrEnum):
+    MONETARY_POLICY = "monetary_policy"
+    INFLATION = "inflation"
+    INTEREST_RATES = "interest_rates"
+    EMPLOYMENT = "employment"
+    GDP = "gdp"
+    CORPORATE_EARNINGS = "corporate_earnings"
+    COMPANY_ANNOUNCEMENTS = "company_announcements"
+    REGULATORY_CHANGES = "regulatory_changes"
+    EXCHANGE_ANNOUNCEMENTS = "exchange_announcements"
+    CRYPTO_ADOPTION = "crypto_adoption"
+    CRYPTO_SECURITY_INCIDENT = "crypto_security_incident"
+    ETF_DEVELOPMENTS = "etf_developments"
+    GEOPOLITICAL = "geopolitical"
+    MARKET_DISRUPTION = "market_disruption"
+    COMMODITY_SUPPLY_DEMAND = "commodity_supply_demand"
+    OTHER = "other"
 
 
 class SourceCredibilityTier(StrEnum):
@@ -43,33 +62,47 @@ class RawNewsArticle(BaseModel):
     publisher: str
     url: str
     published_at: datetime
+    retrieved_at: datetime | None = None
     event_time: datetime | None = None
     summary: str = ""
     raw_symbols: list[str] = Field(default_factory=list)
     raw_category: str = ""
+    language: str = "en"
     is_delayed: bool = False
+    timestamp_missing: bool = False
 
 
 class ProcessedNewsItem(BaseModel):
-    """Output of the 14-step news processing pipeline."""
+    """Output of the news normalization, deduplication, and classification pipeline."""
 
     id: str
     headline: str
     publisher: str
     url: str
+    normalized_url: str = ""
+    provider: str = "unknown"
     published_at: datetime
+    retrieved_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
     event_time: datetime | None = None
     duplicate_group_id: str
+    duplicate_count: int = 1
+    duplicate_sources: list[str] = Field(default_factory=list)
     credibility_tier: SourceCredibilityTier
     extracted_assets: list[str] = Field(default_factory=list)
     market_classes: list[AssetClass] = Field(default_factory=list)
     category: NewsCategory
+    event_type: FinancialEventType = FinancialEventType.OTHER
+    language: str = "en"
     sentiment_label: SentimentLabel
     sentiment_score: float = Field(ge=-1.0, le=1.0)
+    relevance_score: float = Field(default=0.5, ge=0.0, le=1.0)
+    confidence_score: float = Field(default=0.5, ge=0.0, le=1.0)
     importance: EventImpact
     potential_impact: str
     correlation_note: str
     is_delayed: bool = False
+    is_stale: bool = False
+    timestamp_missing: bool = False
     summary: str = ""
 
     def to_news_item(self) -> NewsItem:

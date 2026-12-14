@@ -7,6 +7,8 @@ import logging
 import sys
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 from trademind.core.config import LoggingSettings
@@ -63,21 +65,38 @@ def configure_logging(
     logger.handlers.clear()
     logger.propagate = False
 
-    handler = logging.StreamHandler(sys.stdout)
+    formatter: logging.Formatter
     if cfg.format == "json":
-        handler.setFormatter(JsonFormatter())
+        formatter = JsonFormatter()
     else:
-        handler.setFormatter(
-            logging.Formatter(
-                fmt="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
-                datefmt="%Y-%m-%d %H:%M:%S",
-            )
+        formatter = logging.Formatter(
+            fmt="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
         )
 
-    if cfg.redact_secrets:
-        handler.addFilter(SecretRedactionFilter(secrets))
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(formatter)
+
+    redactor = SecretRedactionFilter(secrets) if cfg.redact_secrets else None
+    if redactor is not None:
+        handler.addFilter(redactor)
 
     logger.addHandler(handler)
+
+    if cfg.file_path:
+        log_path = Path(cfg.file_path)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_path,
+            maxBytes=cfg.max_bytes,
+            backupCount=cfg.backup_count,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(formatter)
+        if redactor is not None:
+            file_handler.addFilter(redactor)
+        logger.addHandler(file_handler)
+
     return logger
 
 

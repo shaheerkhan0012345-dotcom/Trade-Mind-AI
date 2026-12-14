@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
@@ -10,15 +10,19 @@ from trademind.core.models import EconomicEvent, EventImpact
 
 
 class CalendarEventDetail(BaseModel):
-    """Enriched economic calendar event with timezone and surprise analysis."""
+    """Enriched economic calendar event with timezone, retrieval time, and impact analysis."""
 
     id: str
     title: str
     country: str
     currency: str
     scheduled_at_utc: datetime
+    retrieved_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
     original_timezone: str = "UTC"
     impact: EventImpact
+    event_category: str = "macro"
+    impact_classification: EventImpact | None = None
+    impact_explanation: str = ""
     previous: str | None = None
     forecast: str | None = None
     actual: str | None = None
@@ -27,6 +31,7 @@ class CalendarEventDetail(BaseModel):
     surprise_note: str = ""
     provider: str = "unknown"
     source_url: str | None = None
+    is_stale: bool = False
 
     def to_economic_event(self) -> EconomicEvent:
         """Convert to core Layer 2 EconomicEvent contract."""

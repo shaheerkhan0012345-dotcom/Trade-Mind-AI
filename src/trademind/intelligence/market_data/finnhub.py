@@ -84,12 +84,18 @@ class FinnhubAdapter(BaseMarketDataAdapter):
         symbol: str,
         timeframe: Timeframe,
         limit: int = 100,
+        *,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
     ) -> list[OHLCVBar]:
         """Fetch OHLCV candles from GET /stock/candle."""
         clean_symbol = self._validate_symbol(symbol).upper()
         validated_limit = self._validate_limit(limit, min_val=1, max_val=2000)
-        now_ts = int(datetime.now(tz=UTC).timestamp())
-        # Rough lookback window scaled to timeframe
+        to_ts = (
+            int(end_time.astimezone(UTC).timestamp())
+            if end_time
+            else int(datetime.now(tz=UTC).timestamp())
+        )
         seconds_per_bar = {
             Timeframe.M1: 60,
             Timeframe.M5: 300,
@@ -100,7 +106,11 @@ class FinnhubAdapter(BaseMarketDataAdapter):
             Timeframe.D1: 86400,
             Timeframe.W1: 604800,
         }[timeframe]
-        from_ts = now_ts - (validated_limit * seconds_per_bar * 2)
+        from_ts = (
+            int(start_time.astimezone(UTC).timestamp())
+            if start_time
+            else to_ts - (validated_limit * seconds_per_bar * 2)
+        )
 
         data = self._request_json(
             "GET",
@@ -109,7 +119,7 @@ class FinnhubAdapter(BaseMarketDataAdapter):
                 "symbol": clean_symbol,
                 "resolution": _FINNHUB_RESOLUTIONS[timeframe],
                 "from": from_ts,
-                "to": now_ts,
+                "to": to_ts,
             },
         )
         if not isinstance(data, dict) or data.get("s") != "ok":
