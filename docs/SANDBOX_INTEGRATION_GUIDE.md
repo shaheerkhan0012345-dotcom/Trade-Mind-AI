@@ -25,4 +25,5 @@ python -m trademind skill --query "Cancel my pending sandbox order." --state-dir
 ```
 
 ## 4. Safety & Order Verification
-- `SandboxExecutionCoordinator` refuses non-sandbox adapters (`is_sandbox=False`), enforces Phase 14.3 `APPROVED` state, checks expiry & `order_params_hash`, revalidates risk & buying power, prevents duplicate `signal_id` submissions, never blindly retries ambiguous timeouts, and verifies actual order status via `get_order_status()` before marking `EXECUTED`.
+- `AlpacaBrokerAdapter` validates endpoints against explicit HTTPS host allowlists (`paper-api.alpaca.markets` for `paper=True`, `api.alpaca.markets` for `paper=False`) and derives `is_sandbox` from the verified endpoint.
+- `SandboxExecutionCoordinator` independently validates the broker endpoint, delegates all pre-execution checks (expiry, `order_params_hash`, explicit `market_data_timestamp` freshness, SL/drift, `RiskManagementEngine` permitted size, buying power, duplicate prevention) to `ApprovalWorkflowStore.validate_pre_execution()`, never blindly retries ambiguous timeouts, and verifies actual order status via `get_order_status()` before marking `EXECUTED`.

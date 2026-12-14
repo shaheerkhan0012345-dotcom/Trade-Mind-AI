@@ -26,10 +26,10 @@ from trademind.execution.approval import (
     ApprovalWorkflowStore,
     ReviewLifecycleState,
     SignalReviewProposal,
-    compute_order_params_hash,
 )
+from trademind.execution.brokers.alpaca import AlpacaBrokerAdapter, validate_alpaca_endpoint
 from trademind.intelligence.signals.risk import RiskManagementEngine
-from trademind.intelligence.signals.schemas import InstrumentSpec, PortfolioState
+from trademind.intelligence.signals.schemas import PortfolioState
 from trademind.intelligence.strategy.schemas import TradeDecision
 
 logger = get_logger("execution.sandbox")
@@ -112,6 +112,10 @@ class SandboxExecutionCoordinator:
             raise BrokerAdapterError(
                 "Refusing non-sandbox broker adapter in SandboxExecutionCoordinator."
             )
+        if isinstance(broker, AlpacaBrokerAdapter):
+            _, verified_sandbox = validate_alpaca_endpoint(broker.base_url, paper=True)
+            if not verified_sandbox:
+                raise BrokerAdapterError("Alpaca endpoint failed independent sandbox check.")
         acct = broker.connect()
         env = str(acct.get("environment", "")).lower()
         if "sandbox" not in env and "paper" not in env:
@@ -128,94 +132,52 @@ class SandboxExecutionCoordinator:
         approval_store: ApprovalWorkflowStore,
         broker: Any,
         current_price: float,
+        market_data_timestamp: datetime | None = None,
         data_is_fresh: bool = True,
+        max_data_age_seconds: float = 300.0,
+        atr_value: float | None = None,
         order_type: OrderType = OrderType.MARKET,
         now: datetime | None = None,
     ) -> SandboxOrderRecord:
-        """Execute steps 1-12 of the sandbox order workflow with status verification."""
+        """Execute steps 1-12 of the sandbox order workflow with unified pre-execution gates."""
         prop = approval_store.get(signal_id)
         if prop is None:
             raise OrderValidationError(
                 "Signal proposal not found.", context={"signal_id": signal_id}
-            )
-        if prop.state != ReviewLifecycleState.APPROVED:
-            raise OrderValidationError(
-                f"Signal '{signal_id}' is '{prop.state.value}', not APPROVED.",
-                context={"signal_id": signal_id, "state": prop.state.value},
             )
         if prop.requested_mode not in ("sandbox", "paper"):
             raise OrderValidationError(
                 f"Sandbox coordinator requires sandbox/paper approval (got {prop.requested_mode}).",
                 context={"signal_id": signal_id},
             )
-        if signal_id in self._orders:
-            raise OrderValidationError(
-                "Duplicate sandbox order prevented for signal_id.",
-                context={"signal_id": signal_id},
-            )
 
-        ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
-        if ref_now > prop.expires_at:
-            approval_store._transition(
-                prop,
-                ReviewLifecycleState.EXPIRED,
-                failure_reason="Signal expired before sandbox execution.",
-            )
-            approval_store.save()
-            raise OrderValidationError("Signal expired before sandbox execution.")
-
-        if compute_order_params_hash(prop.proposed_order) != prop.order_params_hash:
-            approval_store._transition(
-                prop,
-                ReviewLifecycleState.INVALIDATED,
-                failure_reason="Order parameters modified after approval.",
-            )
-            approval_store.save()
-            raise OrderValidationError("Order parameters modified after approval.")
-
-        if not data_is_fresh or current_price <= 0:
-            approval_store._transition(
-                prop,
-                ReviewLifecycleState.INVALIDATED,
-                failure_reason="Market data stale or unavailable.",
-            )
-            approval_store.save()
-            raise OrderValidationError("Market data stale or unavailable.")
-
-        # Verify sandbox environment + retrieve account, balance, positions
+        # Verify sandbox environment + retrieve account, balance, positions first
         acct = self.verify_sandbox_environment(broker)
         bal = broker.get_balance()
         positions = broker.get_positions()
-
-        po = prop.proposed_order
         equity = float(bal.get("equity", acct.get("equity", 0.0)))
         buying_power = float(bal.get("buying_power", bal.get("cash", 0.0)))
-        required_notional = current_price * po.position_size
-        if required_notional > buying_power:
-            reason = (
-                f"Insufficient sandbox buying power: required={required_notional:.2f}, "
-                f"available={buying_power:.2f}."
-            )
-            approval_store._transition(prop, ReviewLifecycleState.FAILED, failure_reason=reason)
-            approval_store.save()
-            raise BrokerAdapterError(reason)
+        open_notional = sum(abs((p.current_price or p.entry_price) * p.quantity) for p in positions)
 
-        # Recalculate risk limits
-        sizing = self._risk.calculate_position_size(
-            direction=po.direction,
-            entry_price=current_price,
-            stop_loss=po.stop_loss,
-            spec=InstrumentSpec(symbol=po.symbol, asset_class=po.market),
+        prop, _ = approval_store.validate_pre_execution(
+            signal_id,
+            current_price=current_price,
+            market_data_timestamp=market_data_timestamp,
             portfolio=PortfolioState(
                 account_equity=equity,
+                open_notional_value=open_notional,
                 open_symbols=[p.symbol for p in positions],
             ),
+            available_buying_power=buying_power,
+            data_is_fresh=data_is_fresh,
+            max_data_age_seconds=max_data_age_seconds,
+            atr_value=atr_value,
+            risk_engine=self._risk,
+            already_executed=signal_id in self._orders,
+            now=now,
         )
-        if not sizing.approved:
-            reason = "; ".join(sizing.rejection_reasons)
-            approval_store._transition(prop, ReviewLifecycleState.FAILED, failure_reason=reason)
-            approval_store.save()
-            raise PaperTradingError(f"Risk validation failed: {reason}")
+        po = prop.proposed_order
+        ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
 
         prop = approval_store._transition(
             prop,

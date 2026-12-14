@@ -13,7 +13,6 @@ from trademind.core.exceptions import (
     BrokerAdapterError,
     LiveExecutionUnauthorizedError,
     OrderValidationError,
-    PaperTradingError,
 )
 from trademind.core.models import AssetClass, Timeframe
 from trademind.execution.approval import ApprovalWorkflowStore, ReviewLifecycleState
@@ -137,6 +136,7 @@ def test_approval_execution_restart_and_duplicates(tmp_path: Path) -> None:
         "SIG-100",
         paper_engine=paper,
         current_price=100.0,
+        market_data_timestamp=now + timedelta(minutes=10),
         now=now + timedelta(minutes=10),
     )
     assert executed.state == ReviewLifecycleState.EXECUTED
@@ -149,6 +149,7 @@ def test_approval_execution_restart_and_duplicates(tmp_path: Path) -> None:
             "SIG-100",
             paper_engine=paper,
             current_price=100.0,
+            market_data_timestamp=now,
             now=now + timedelta(minutes=11),
         )
 
@@ -170,7 +171,9 @@ def test_rejection_expiry_cancel_modified_params_risk_and_live_boundary(tmp_path
     )
     store.reject("SIG-REJ", now=now)
     with pytest.raises(OrderValidationError, match="not APPROVED"):
-        store.execute_approved("SIG-REJ", paper_engine=paper, current_price=100.0, now=now)
+        store.execute_approved(
+            "SIG-REJ", paper_engine=paper, current_price=100.0, market_data_timestamp=now, now=now
+        )
 
     # Cancellation
     store.create_proposal(
@@ -183,7 +186,9 @@ def test_rejection_expiry_cancel_modified_params_risk_and_live_boundary(tmp_path
     )
     store.cancel("SIG-CAN", now=now)
     with pytest.raises(OrderValidationError, match="not APPROVED"):
-        store.execute_approved("SIG-CAN", paper_engine=paper, current_price=100.0, now=now)
+        store.execute_approved(
+            "SIG-CAN", paper_engine=paper, current_price=100.0, market_data_timestamp=now, now=now
+        )
 
     # Expiration
     store.create_proposal(
@@ -217,7 +222,9 @@ def test_rejection_expiry_cancel_modified_params_risk_and_live_boundary(tmp_path
     )
     store._proposals["SIG-MOD"] = tampered
     with pytest.raises(OrderValidationError, match="modified"):
-        store.execute_approved("SIG-MOD", paper_engine=paper, current_price=100.0, now=now)
+        store.execute_approved(
+            "SIG-MOD", paper_engine=paper, current_price=100.0, market_data_timestamp=now, now=now
+        )
     assert store.get("SIG-MOD").state == ReviewLifecycleState.INVALIDATED  # type: ignore[union-attr]
 
     # Price moved past stop-loss invalidates approval
@@ -231,10 +238,12 @@ def test_rejection_expiry_cancel_modified_params_risk_and_live_boundary(tmp_path
     )
     store.approve("SIG-INV", now=now)
     with pytest.raises(OrderValidationError, match="materially"):
-        store.execute_approved("SIG-INV", paper_engine=paper, current_price=90.0, now=now)
+        store.execute_approved(
+            "SIG-INV", paper_engine=paper, current_price=90.0, market_data_timestamp=now, now=now
+        )
     assert store.get("SIG-INV").state == ReviewLifecycleState.INVALIDATED  # type: ignore[union-attr]
 
-    # Risk failure / insufficient cash
+    # Risk failure: proposed size (5.0) exceeds permitted size on $100 account -> INVALIDATED
     small_paper = PaperTradingEngine(initial_balance=100.0)
     store.create_proposal(
         _sig("SIG-FAIL", now=now, size=5.0),
@@ -245,9 +254,15 @@ def test_rejection_expiry_cancel_modified_params_risk_and_live_boundary(tmp_path
         now=now,
     )
     store.approve("SIG-FAIL", now=now)
-    with pytest.raises(PaperTradingError):
-        store.execute_approved("SIG-FAIL", paper_engine=small_paper, current_price=100.0, now=now)
-    assert store.get("SIG-FAIL").state == ReviewLifecycleState.FAILED  # type: ignore[union-attr]
+    with pytest.raises(OrderValidationError, match="exceeds permitted risk size"):
+        store.execute_approved(
+            "SIG-FAIL",
+            paper_engine=small_paper,
+            current_price=100.0,
+            market_data_timestamp=now,
+            now=now,
+        )
+    assert store.get("SIG-FAIL").state == ReviewLifecycleState.INVALIDATED  # type: ignore[union-attr]
 
     # Live mode blocked by default & missing broker connection
     store.create_proposal(
@@ -264,6 +279,7 @@ def test_rejection_expiry_cancel_modified_params_risk_and_live_boundary(tmp_path
             "SIG-LIVE-1",
             paper_engine=paper,
             current_price=100.0,
+            market_data_timestamp=now,
             settings=Settings(_env_file=None),
             now=now,
         )
@@ -285,6 +301,7 @@ def test_rejection_expiry_cancel_modified_params_risk_and_live_boundary(tmp_path
             "SIG-LIVE-2",
             paper_engine=paper,
             current_price=100.0,
+            market_data_timestamp=now,
             settings=live_cfg,
             live_executor=None,
             live_confirmation=True,

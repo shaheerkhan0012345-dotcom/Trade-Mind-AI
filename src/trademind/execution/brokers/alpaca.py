@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -30,6 +31,36 @@ _ALPACA_STATUS_MAP: dict[str, OrderStatus] = {
 }
 
 
+_VERIFIED_ALPACA_SANDBOX_HOSTS = frozenset({"paper-api.alpaca.markets"})
+_VERIFIED_ALPACA_LIVE_HOSTS = frozenset({"api.alpaca.markets"})
+
+
+def validate_alpaca_endpoint(url: str, *, paper: bool) -> tuple[str, bool]:
+    """Validate Alpaca endpoint URL against explicit host allowlists; fail closed."""
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.fragment:
+        raise BrokerAdapterError(
+            "Invalid or insecure Alpaca endpoint URL; HTTPS host required.",
+            context={"url": url},
+        )
+    host = parsed.hostname.lower()
+    if paper:
+        if host not in _VERIFIED_ALPACA_SANDBOX_HOSTS:
+            raise BrokerAdapterError(
+                "Sandbox mode rejected unverified or live Alpaca endpoint.",
+                context={"url": url, "host": host},
+            )
+        return f"https://{host}", True
+
+    if host not in _VERIFIED_ALPACA_LIVE_HOSTS:
+        raise BrokerAdapterError(
+            "Live mode rejected unrecognized Alpaca endpoint.",
+            context={"url": url, "host": host},
+        )
+    return f"https://{host}", False
+
+
 class AlpacaBrokerAdapter:
     """Alpaca Trading API v2 adapter implementing BrokerAdapter protocol."""
 
@@ -48,21 +79,21 @@ class AlpacaBrokerAdapter:
     ) -> None:
         if not api_key.strip() or not api_secret.strip():
             raise BrokerAdapterError("Alpaca adapter requires non-empty api_key and api_secret.")
+        resolved_url = base_url or (
+            "https://paper-api.alpaca.markets" if paper else "https://api.alpaca.markets"
+        )
+        verified_url, verified_sandbox = validate_alpaca_endpoint(resolved_url, paper=paper)
         self.paper = paper
         self.read_only = read_only
-        self.is_sandbox = paper
+        self.base_url = verified_url
+        self.is_sandbox = verified_sandbox
         self.capabilities = BrokerCapabilities(
             supports_short_selling=supports_short_selling,
             supports_margin=supports_margin,
             short_margin_requirement=0.5 if supports_margin else 1.0,
         )
-        resolved_url = base_url or (
-            "https://paper-api.alpaca.markets" if paper else "https://api.alpaca.markets"
-        )
-        if paper and "paper-api.alpaca.markets" not in resolved_url and base_url is None:
-            raise BrokerAdapterError("Sandbox mode requires Alpaca paper-api URL.")
         self._client = httpx.Client(
-            base_url=resolved_url,
+            base_url=verified_url,
             timeout=timeout_seconds,
             headers={
                 "APCA-API-KEY-ID": api_key,

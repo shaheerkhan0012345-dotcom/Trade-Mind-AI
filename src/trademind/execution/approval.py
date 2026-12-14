@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -368,20 +368,23 @@ class ApprovalWorkflowStore:
         self.save()
         return updated
 
-    def execute_approved(
+    def validate_pre_execution(
         self,
         signal_id: str,
         *,
-        paper_engine: PaperTradingEngine,
         current_price: float,
+        market_data_timestamp: datetime | None,
+        portfolio: PortfolioState,
+        available_buying_power: float,
         data_is_fresh: bool = True,
-        settings: Settings | None = None,
-        live_executor: Any | None = None,
-        live_confirmation: bool = False,
+        max_data_age_seconds: float = 300.0,
+        max_price_drift_pct: float = 5.0,
+        atr_value: float | None = None,
         risk_engine: RiskManagementEngine | None = None,
+        already_executed: bool = False,
         now: datetime | None = None,
-    ) -> SignalReviewProposal:
-        """Revalidate all safety checks immediately before execution and execute if valid."""
+    ) -> tuple[SignalReviewProposal, float]:
+        """Unified fail-closed pre-execution validation for both paper and sandbox paths."""
         prop = self._proposals.get(signal_id)
         if prop is None:
             raise OrderValidationError(
@@ -392,9 +395,13 @@ class ApprovalWorkflowStore:
                 f"Signal '{signal_id}' is in state '{prop.state.value}', not APPROVED.",
                 context={"signal_id": signal_id, "state": prop.state.value},
             )
+        if already_executed:
+            raise OrderValidationError(
+                "Duplicate execution prevented for signal_id.",
+                context={"signal_id": signal_id},
+            )
 
         ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
-        cfg = settings or get_settings()
 
         # 1. Check expiry
         if ref_now > prop.expires_at:
@@ -418,16 +425,39 @@ class ApprovalWorkflowStore:
             self.save()
             raise OrderValidationError("Order parameters modified after approval.")
 
-        # 3. Revalidate market data freshness & stop-loss / price drift
-        if not data_is_fresh or current_price <= 0:
+        # 3. Fail-closed market data freshness & timestamp verification
+        if not data_is_fresh or market_data_timestamp is None or current_price <= 0:
             self._transition(
                 prop,
                 ReviewLifecycleState.INVALIDATED,
-                failure_reason="Market data stale or unavailable at execution time.",
+                failure_reason="Market data timestamp missing, stale, or price invalid.",
             )
             self.save()
-            raise OrderValidationError("Market data stale or unavailable; approval invalidated.")
+            raise OrderValidationError(
+                "Market data freshness unverified or stale; approval invalidated."
+            )
 
+        ts_utc = (
+            market_data_timestamp.astimezone(UTC)
+            if market_data_timestamp.tzinfo
+            else market_data_timestamp.replace(tzinfo=UTC)
+        )
+        age_sec = (ref_now - ts_utc).total_seconds()
+        if ts_utc > ref_now + timedelta(minutes=2) or age_sec > max_data_age_seconds:
+            self._transition(
+                prop,
+                ReviewLifecycleState.INVALIDATED,
+                failure_reason=(
+                    f"Market data stale or invalid timestamp (age={age_sec:.1f}s, "
+                    f"max={max_data_age_seconds:.1f}s)."
+                ),
+            )
+            self.save()
+            raise OrderValidationError(
+                "Market data stale or invalid timestamp; approval invalidated."
+            )
+
+        # 4. Stop-loss breach & price drift
         po = prop.proposed_order
         sl_breached = (
             (current_price <= po.stop_loss)
@@ -435,7 +465,7 @@ class ApprovalWorkflowStore:
             else (current_price >= po.stop_loss)
         )
         drift_pct = abs(current_price - po.entry_price) / po.entry_price * 100.0
-        if sl_breached or drift_pct > 5.0:
+        if sl_breached or drift_pct > max_price_drift_pct:
             self._transition(
                 prop,
                 ReviewLifecycleState.INVALIDATED,
@@ -447,7 +477,85 @@ class ApprovalWorkflowStore:
             self.save()
             raise OrderValidationError("Price moved materially; approval invalidated.")
 
-        # 4. Transition to EXECUTION_REQUESTED
+        # 5. Risk calculation & strict permitted-size enforcement
+        re = risk_engine or RiskManagementEngine()
+        sizing = re.calculate_position_size(
+            direction=po.direction,
+            entry_price=current_price,
+            stop_loss=po.stop_loss,
+            spec=InstrumentSpec(symbol=po.symbol, asset_class=po.market),
+            portfolio=portfolio,
+            atr_value=atr_value,
+        )
+        if not sizing.approved:
+            reason = "; ".join(sizing.rejection_reasons)
+            self._transition(prop, ReviewLifecycleState.FAILED, failure_reason=reason)
+            self.save()
+            raise PaperTradingError(f"Pre-execution risk check failed: {reason}")
+
+        if po.position_size > sizing.position_size + 1e-9:
+            reason = (
+                f"Proposed position_size ({po.position_size}) exceeds permitted risk size "
+                f"({sizing.position_size}); approval invalidated, create a newly reviewed proposal."
+            )
+            self._transition(prop, ReviewLifecycleState.INVALIDATED, failure_reason=reason)
+            self.save()
+            raise OrderValidationError(reason, context={"signal_id": signal_id})
+
+        # 6. Available buying power check
+        required_notional = current_price * po.position_size
+        if required_notional > available_buying_power:
+            reason = (
+                f"Insufficient buying power: required={required_notional:.2f}, "
+                f"available={available_buying_power:.2f}."
+            )
+            self._transition(prop, ReviewLifecycleState.FAILED, failure_reason=reason)
+            self.save()
+            raise PaperTradingError(reason, context={"signal_id": signal_id})
+
+        return prop, sizing.position_size
+
+    def execute_approved(
+        self,
+        signal_id: str,
+        *,
+        paper_engine: PaperTradingEngine,
+        current_price: float,
+        market_data_timestamp: datetime | None = None,
+        data_is_fresh: bool = True,
+        max_data_age_seconds: float = 300.0,
+        atr_value: float | None = None,
+        settings: Settings | None = None,
+        live_executor: Any | None = None,
+        live_confirmation: bool = False,
+        risk_engine: RiskManagementEngine | None = None,
+        now: datetime | None = None,
+    ) -> SignalReviewProposal:
+        """Revalidate all safety checks immediately before execution and execute if valid."""
+        cfg = settings or get_settings()
+        p_rep = paper_engine.portfolio_report()
+        portfolio = PortfolioState(
+            account_equity=p_rep.total_equity,
+            current_drawdown_pct=p_rep.max_drawdown_pct,
+            open_notional_value=p_rep.exposure_value,
+            open_symbols=[p.symbol for p in p_rep.open_positions],
+        )
+        prop, _ = self.validate_pre_execution(
+            signal_id,
+            current_price=current_price,
+            market_data_timestamp=market_data_timestamp,
+            portfolio=portfolio,
+            available_buying_power=p_rep.available_cash,
+            data_is_fresh=data_is_fresh,
+            max_data_age_seconds=max_data_age_seconds,
+            atr_value=atr_value,
+            risk_engine=risk_engine,
+            already_executed=signal_id in paper_engine._executed_signal_ids,
+            now=now,
+        )
+        po = prop.proposed_order
+
+        # Transition to EXECUTION_REQUESTED
         prop = self._transition(
             prop,
             ReviewLifecycleState.EXECUTION_REQUESTED,
@@ -455,7 +563,7 @@ class ApprovalWorkflowStore:
         )
         self.save()
 
-        # 5. Live boundary check
+        # Live boundary check
         if prop.requested_mode == "live":
             if (
                 cfg.execution.mode != "live"
@@ -481,28 +589,7 @@ class ApprovalWorkflowStore:
                 self.save()
                 raise BrokerAdapterError("No live broker adapter connected.")
 
-        # 6. Recalculate risk before paper execution
-        re = risk_engine or RiskManagementEngine()
-        p_rep = paper_engine.portfolio_report()
-        sizing = re.calculate_position_size(
-            direction=po.direction,
-            entry_price=current_price,
-            stop_loss=po.stop_loss,
-            spec=InstrumentSpec(symbol=po.symbol, asset_class=po.market),
-            portfolio=PortfolioState(
-                account_equity=p_rep.total_equity,
-                current_drawdown_pct=p_rep.max_drawdown_pct,
-                open_notional_value=p_rep.exposure_value,
-                open_symbols=[p.symbol for p in p_rep.open_positions],
-            ),
-        )
-        if not sizing.approved:
-            reason = "; ".join(sizing.rejection_reasons)
-            self._transition(prop, ReviewLifecycleState.FAILED, failure_reason=reason)
-            self.save()
-            raise PaperTradingError(f"Pre-execution risk check failed: {reason}")
-
-        # 7. Execute simulated paper order
+        # Execute simulated paper order (using validated po.position_size <= permitted size)
         try:
             from trademind.core.models import OrderRequest, OrderType
 

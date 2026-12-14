@@ -17,10 +17,11 @@ python -m trademind skill --query "View approval history." --state-dir data --of
 ```
 
 ## 3. Pre-Execution Safety Gates
-Before executing any `APPROVED` proposal, `ApprovalWorkflowStore.execute_approved()` verifies:
-1. State is `APPROVED`.
+Before executing any `APPROVED` proposal, `ApprovalWorkflowStore.validate_pre_execution()` (shared by both paper and sandbox paths) verifies:
+1. State is `APPROVED` and `signal_id` has not already been executed.
 2. Current UTC time `<= expires_at` (otherwise transitions to `EXPIRED`).
 3. `order_params_hash` matches locked `ProposedOrderParams` (otherwise transitions to `INVALIDATED`).
-4. Fresh market data and price within stop-loss & 5% drift bounds (otherwise `INVALIDATED`).
-5. `RiskManagementEngine` sizing & portfolio checks pass.
-6. Paper mode executes simulated orders via `PaperTradingEngine`; live mode remains disabled by default (`TRADEMIND_EXECUTION__MODE=paper`, `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false`) and requires explicit live configuration, separate confirmation, and a connected broker adapter.
+4. Explicit `market_data_timestamp` is present, non-future, and within `max_data_age_seconds` (fails closed -> `INVALIDATED`).
+5. Price is positive and within stop-loss & 5% drift bounds (otherwise `INVALIDATED`).
+6. `RiskManagementEngine.calculate_position_size` passes AND `proposed_order.position_size <= permitted_size` (oversized proposals are `INVALIDATED` without silent mutation, requiring a newly reviewed proposal).
+7. Paper mode executes simulated orders via `PaperTradingEngine`; live mode remains disabled by default (`TRADEMIND_EXECUTION__MODE=paper`, `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false`).

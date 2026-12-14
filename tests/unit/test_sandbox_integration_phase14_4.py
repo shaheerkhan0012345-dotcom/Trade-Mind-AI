@@ -197,12 +197,22 @@ def test_sandbox_workflow_fills_partial_rejection_cancel_duplicates_and_recovery
     # Unapproved signal blocked
     with pytest.raises(OrderValidationError, match="not APPROVED"):
         coord.execute_approved_signal(
-            "SBX-1", approval_store=approvals, broker=broker, current_price=150.0, now=now
+            "SBX-1",
+            approval_store=approvals,
+            broker=broker,
+            current_price=150.0,
+            market_data_timestamp=now,
+            now=now,
         )
 
     approvals.approve("SBX-1", mode="sandbox", now=now)
     rec = coord.execute_approved_signal(
-        "SBX-1", approval_store=approvals, broker=broker, current_price=150.0, now=now
+        "SBX-1",
+        approval_store=approvals,
+        broker=broker,
+        current_price=150.0,
+        market_data_timestamp=now,
+        now=now,
     )
     assert rec.status == OrderStatus.FILLED
     assert rec.average_fill_price == 150.25
@@ -211,7 +221,12 @@ def test_sandbox_workflow_fills_partial_rejection_cancel_duplicates_and_recovery
     # Duplicate request blocked
     with pytest.raises(OrderValidationError):
         coord.execute_approved_signal(
-            "SBX-1", approval_store=approvals, broker=broker, current_price=150.0, now=now
+            "SBX-1",
+            approval_store=approvals,
+            broker=broker,
+            current_price=150.0,
+            market_data_timestamp=now,
+            now=now,
         )
 
     # Restart recovery
@@ -237,6 +252,7 @@ def test_sandbox_workflow_fills_partial_rejection_cancel_duplicates_and_recovery
         approval_store=approvals,
         broker=broker,
         current_price=150.0,
+        market_data_timestamp=now,
         order_type=OrderType.LIMIT,
         now=now,
     )
@@ -263,7 +279,12 @@ def test_sandbox_workflow_fills_partial_rejection_cancel_duplicates_and_recovery
     approvals.approve("SBX-3", mode="sandbox", now=now)
     with pytest.raises(BrokerAdapterError, match="rejected"):
         coord_reloaded.execute_approved_signal(
-            "SBX-3", approval_store=approvals, broker=broker, current_price=150.0, now=now
+            "SBX-3",
+            approval_store=approvals,
+            broker=broker,
+            current_price=150.0,
+            market_data_timestamp=now,
+            now=now,
         )
     assert approvals.get("SBX-3").state == ReviewLifecycleState.FAILED  # type: ignore[union-attr]
 

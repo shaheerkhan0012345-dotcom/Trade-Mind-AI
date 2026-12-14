@@ -32,8 +32,8 @@
 | Conversational Skill Router & 11-Section Response | **VERIFIED** | `test_skill_integration_phase14_2.py`, live `skill --query "Analyze BTCUSDT on the 15-minute timeframe."` |
 | Host AI Runtime Discovery (Claude Code / Codex / Gemini CLI) | **PARTIALLY VERIFIED** | Local file installation & ZIP packaging **VERIFIED**; external host CLI discovery depends on user's host installation |
 | FastMCP Server (`src/trademind/mcp/server.py`) | **PARTIALLY VERIFIED** | Tool wrappers **VERIFIED**; optional `.[mcp]` extra not installed in base venv |
-| Manual Signal Review & Approval Workflow | **VERIFIED** | `test_approval_workflow_phase14_3.py` |
-| Sandbox Broker Integration (`AlpacaBrokerAdapter`, `CCXTBrokerAdapter`, `SandboxExecutionCoordinator`) | **BLOCKED BY EXTERNAL DEPENDENCY** | Mock-tested in `test_sandbox_integration_phase14_4.py`; no live sandbox credentials configured |
+| Manual Signal Review & Approval Workflow | **VERIFIED** | `test_approval_workflow_phase14_3.py`, `test_safety_fixes_phase14_6.py` |
+| Sandbox Broker Integration (`AlpacaBrokerAdapter`, `CCXTBrokerAdapter`, `SandboxExecutionCoordinator`) | **BLOCKED BY EXTERNAL DEPENDENCY** | Endpoint validation & unified pre-execution safety **VERIFIED** via mocks (`test_sandbox_integration_phase14_4.py`, `test_safety_fixes_phase14_6.py`); no live sandbox credentials configured |
 | Optional FastAPI HTTP Service (`trademind.api`) | **NOT IMPLEMENTED** | Planned outside Phase 14 scope |
 
 ## 4. Test & Quality Gate Results (Observed)

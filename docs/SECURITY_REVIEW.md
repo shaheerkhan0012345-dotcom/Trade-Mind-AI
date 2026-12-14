@@ -18,3 +18,5 @@
 ## 4. Remaining Security Limitations
 - No live broker sandbox/testnet penetration testing has been performed yet.
 - `CCXTBrokerAdapter` and `AlpacaBrokerAdapter` rely on caller-supplied credentials; users must still configure read-only vs. trade-only IP-restricted keys at the exchange/broker.
+
+- **Phase 14.6 Execution-Safety Hardening**: `validate_alpaca_endpoint()` enforces strict HTTPS host allowlists (`paper-api.alpaca.markets` for sandbox) and fail-closed `is_sandbox` derivation; `ApprovalWorkflowStore.validate_pre_execution()` unifies paper & sandbox validation with fail-closed `market_data_timestamp` freshness and strict `proposed_size <= permitted_size` enforcement (invalidating oversized approvals without silent mutation).

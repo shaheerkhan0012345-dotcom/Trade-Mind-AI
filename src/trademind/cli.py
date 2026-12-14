@@ -675,13 +675,16 @@ def main(argv: list[str] | None = None) -> int:
                     else PaperTradingEngine()
                 )
                 ref_p = approved.current_reference_price
+                quote_ts = None
                 if not args.offline and approved.market == AssetClass.CRYPTO:
                     q = BinanceAdapter().fetch_quote(approved.instrument)
                     ref_p = q.last_price
+                    quote_ts = q.attribution.data_timestamp
                 executed_prop = store.execute_approved(
                     parsed.target_signal_id,
                     paper_engine=paper,
                     current_price=ref_p,
+                    market_data_timestamp=quote_ts,
                     settings=settings,
                 )
                 paper.save_state(paper_path)
