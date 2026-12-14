@@ -25,6 +25,7 @@ python -m trademind monitor-stop --state-dir data
 python -m trademind monitor-status --state-dir data
 python -m trademind doctor
 ```
+- `doctor` exits with code `0` when all configured/public providers return `CONNECTED` (unconfigured key-gated providers report `NOT_CONFIGURED`) or when `--offline` is passed, and exits with code `1` if any configured/public provider fails (`AUTHENTICATION_FAILED`, `RATE_LIMITED`, `UNAVAILABLE`, or `INVALID_RESPONSE`).
 
 ### Inspect / Export Operational & Performance Reports
 ```powershell

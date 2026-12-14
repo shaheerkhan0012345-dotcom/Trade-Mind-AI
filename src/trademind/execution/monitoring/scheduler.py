@@ -440,6 +440,7 @@ class MonitoringScheduler:
         *,
         interval_seconds: int | None = None,
         max_cycles: int | None = None,
+        now: datetime | None = None,
     ) -> list[OperationalReport]:
         """Run bounded or continuous monitoring cycles until stopped or max_cycles reached."""
         self._stop_event.clear()
@@ -462,7 +463,7 @@ class MonitoringScheduler:
                 disk_state = self._load_state()
                 if disk_state.stop_requested:
                     break
-                reports.append(self.run_cycle(watchlist))
+                reports.append(self.run_cycle(watchlist, now=now))
                 cycles += 1
                 if max_cycles is not None and cycles >= max_cycles:
                     break

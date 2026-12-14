@@ -106,7 +106,7 @@ def test_full_15_step_scheduler_lifecycle_and_restart_recovery(tmp_path: Path) -
         news_fetcher=fetch_news,
         calendar_fetcher=fetch_cal,
     )
-    reports = sched.run_forever(wl, interval_seconds=1, max_cycles=1)
+    reports = sched.run_forever(wl, interval_seconds=1, max_cycles=1, now=now)
     assert len(reports) == 1
     rep = reports[0]
     assert rep.market_data["instruments_checked"] == 1
@@ -121,6 +121,38 @@ def test_full_15_step_scheduler_lifecycle_and_restart_recovery(tmp_path: Path) -
     sched2 = MonitoringScheduler(market_adapter=StubMarketAdapter(), settings=settings)
     assert sched2._runner.paper.portfolio_report().open_positions_count == 1
     assert MonitoringScheduler.load_status(tmp_path).cycles_completed == 1
+
+    # Case B: NO_TRADE / ranging bars do NOT execute paper orders
+    class RangingMarketAdapter:
+        provider_name = "binance"
+
+        def fetch_ohlcv(self, symbol: str, timeframe: Timeframe, limit: int = 60):
+            step = timedelta(hours=1) if timeframe == Timeframe.H1 else timedelta(hours=4)
+            start = now - step * 45
+            return [
+                OHLCVBar(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    timestamp=start + step * i,
+                    open=100.0,
+                    high=100.3,
+                    low=99.7,
+                    close=100.0 + (i % 2) * 0.1,
+                    volume=1000.0,
+                )
+                for i in range(45)
+            ]
+
+    no_trade_dir = tmp_path / "no_trade"
+    settings_nt = Settings()
+    settings_nt.monitoring.state_dir = str(no_trade_dir)
+    settings_nt.monitoring.paper_execution_enabled = True
+    settings_nt.monitoring.max_candle_age_seconds = 7200
+    sched_nt = MonitoringScheduler(market_adapter=RangingMarketAdapter(), settings=settings_nt)
+    rep_nt = sched_nt.run_cycle(wl, now=now)
+    assert rep_nt.paper_execution["orders_filled"] == 0
+    assert rep_nt.performance.rejected_signals == 1
+    assert rep_nt.intelligence["no_trade_explanations"]
 
 
 @pytest.mark.unit

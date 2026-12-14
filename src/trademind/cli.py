@@ -365,6 +365,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         results = run_doctor(settings, offline=args.offline)
         print(json.dumps([r.model_dump(mode="json") for r in results], indent=2))
+        if not args.offline and any(
+            r.configured
+            and r.status
+            in (
+                DoctorStatus.AUTHENTICATION_FAILED,
+                DoctorStatus.RATE_LIMITED,
+                DoctorStatus.UNAVAILABLE,
+                DoctorStatus.INVALID_RESPONSE,
+            )
+            for r in results
+        ):
+            return 1
         return 0
 
     if args.command == "paper":

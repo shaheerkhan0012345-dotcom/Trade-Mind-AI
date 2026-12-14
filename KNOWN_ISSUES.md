@@ -1,6 +1,6 @@
 # Known Issues & Limitations — TradeMind AI
 
-1. **No Live API Verification**: All external market-data, news, calendar, and broker adapters (`Binance`, `CoinGecko`, `Alpha Vantage`, `Finnhub`, `FMP`, `NewsAPI`, `MarketNewsAPI`, `Trading Economics`, `FRED`, `Official RSS`, `Alpaca`, `CCXT`) have only been tested against deterministic mock transports, not live endpoints.
+1. **Key-Gated Live API Verification Pending**: Public endpoints (`Binance`, `CoinGecko`, `Official RSS`) are verified against real external providers, whereas key-gated market-data, news, calendar, and broker adapters (`Alpha Vantage`, `Finnhub`, `FMP`, `NewsAPI`, `MarketNewsAPI`, `Trading Economics`, `FRED`, `Alpaca`, `CCXT`) are **Implemented but mock-tested** (`NOT_CONFIGURED` without user credentials).
 2. **Ichimoku `chikou` Plotting Convention**: In `ichimoku()`, `chikou[i]` stores `bars[i + kijun_period].close` (standard backward chart shift). Callers must not use `chikou[i]` as a causal feature at bar `i` (note: `IndicatorEngine` omits `chikou`).
 3. **Optional `mcp` Runtime Untested**: `src/trademind/mcp/server.py` (`create_mcp_server`) is gated behind the optional `.[mcp]` extra (`mcp>=1.0`), which is not installed in the base dev environment.
 4. **FastAPI Service Not Yet Built**: `trademind.api` (Phase 5) is listed in `DEVELOPMENT_ROADMAP.md` and `pyproject.toml` extras, but no API server code exists yet.

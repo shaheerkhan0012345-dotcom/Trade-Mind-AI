@@ -9,7 +9,7 @@
 
 TradeMind AI is cleanly architected across three decoupled layers (`Layer 1: Knowledge Skill`, `Layer 2: Intelligence Engine`, `Layer 3: Execution Layer`) with strong type safety (`mypy --strict` across 68 source files), clean lint (`ruff`), safe defaults (`paper` mode, `live_trading_enabled=false`), and 47 passing automated unit and integration tests.
 
-However, **no external live APIs or live broker accounts were tested with real credentials in this environment**, so all external data and broker adapters are classified as **Implemented but mock-tested** rather than live-verified. Furthermore, the audit uncovered **4 concrete implementation bugs** (detailed below), all 4 of which were fixed during this audit without altering the architecture.
+However, **key-gated external APIs and live broker accounts were not tested with real credentials in this environment** (`NOT_CONFIGURED`), so key-gated external data and broker adapters are classified as **Implemented but mock-tested**. Public unauthenticated endpoints (`BinanceAdapter`, `CoinGeckoAdapter`, and `OfficialRSSNewsAdapter`) were **Verified against a real external provider** in Phase 13 via `python -m trademind doctor`, `TRADEMIND_RUN_LIVE_TESTS=1 pytest tests/integration/test_live_providers.py`, and `python -m trademind news --feed fed_monetary`. Furthermore, the initial audit uncovered **4 concrete implementation bugs** (detailed below), all 4 of which were fixed without altering the architecture.
 
 > [!CAUTION]
 > TradeMind AI is **not** proven profitable or live production-ready. Backtest and paper-trading results depend entirely on user-supplied strategies, real data quality, and live broker validation.
