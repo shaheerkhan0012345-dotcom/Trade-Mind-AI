@@ -13,6 +13,7 @@ from trademind.core.models import (
     OrderResult,
     OrderSide,
     OrderStatus,
+    OrderType,
     Position,
 )
 from trademind.execution.live.executor import BrokerCapabilities
@@ -41,6 +42,7 @@ class AlpacaBrokerAdapter:
         read_only: bool = True,
         supports_short_selling: bool = False,
         supports_margin: bool = False,
+        base_url: str | None = None,
         timeout_seconds: float = 15.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -48,14 +50,19 @@ class AlpacaBrokerAdapter:
             raise BrokerAdapterError("Alpaca adapter requires non-empty api_key and api_secret.")
         self.paper = paper
         self.read_only = read_only
+        self.is_sandbox = paper
         self.capabilities = BrokerCapabilities(
             supports_short_selling=supports_short_selling,
             supports_margin=supports_margin,
             short_margin_requirement=0.5 if supports_margin else 1.0,
         )
-        base_url = "https://paper-api.alpaca.markets" if paper else "https://api.alpaca.markets"
+        resolved_url = base_url or (
+            "https://paper-api.alpaca.markets" if paper else "https://api.alpaca.markets"
+        )
+        if paper and "paper-api.alpaca.markets" not in resolved_url and base_url is None:
+            raise BrokerAdapterError("Sandbox mode requires Alpaca paper-api URL.")
         self._client = httpx.Client(
-            base_url=base_url,
+            base_url=resolved_url,
             timeout=timeout_seconds,
             headers={
                 "APCA-API-KEY-ID": api_key,
@@ -68,15 +75,71 @@ class AlpacaBrokerAdapter:
     def close(self) -> None:
         self._client.close()
 
-    def get_account_balance(self) -> dict[str, float]:
-        """Fetch account cash, equity, and buying power from GET /v2/account."""
-        resp = self._client.get("/v2/account")
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            resp = self._client.request(method, path, **kwargs)
+        except httpx.TimeoutException as exc:
+            raise BrokerAdapterError(
+                f"Alpaca {method} {path} timed out.", context={"path": path}
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise BrokerAdapterError(
+                f"Alpaca {method} {path} network error: {exc}", context={"path": path}
+            ) from exc
+
+        if resp.status_code in (401, 403):
+            raise BrokerAdapterError(
+                f"Alpaca authentication failed (HTTP {resp.status_code}).",
+                context={"status_code": resp.status_code, "path": path},
+            )
+        if resp.status_code == 429:
+            raise BrokerAdapterError(
+                "Alpaca rate limit exceeded (HTTP 429).",
+                context={"status_code": 429, "path": path},
+            )
         if resp.status_code >= 400:
             raise BrokerAdapterError(
-                f"Alpaca /v2/account failed with HTTP {resp.status_code}.",
-                context={"status_code": resp.status_code},
+                f"Alpaca {method} {path} failed with HTTP {resp.status_code}.",
+                context={"status_code": resp.status_code, "path": path},
             )
-        data = resp.json()
+        return resp.json()
+
+    def connect(self) -> dict[str, Any]:
+        """Verify Alpaca connectivity and return normalized account metadata."""
+        return self.get_account()
+
+    def get_account(self) -> dict[str, Any]:
+        """Fetch full account metadata from GET /v2/account."""
+        data = self._request("GET", "/v2/account")
+        return {
+            "broker": "alpaca",
+            "environment": "sandbox_paper" if self.paper else "live",
+            "account_id": str(data.get("id", "")),
+            "status": str(data.get("status", "UNKNOWN")),
+            "currency": str(data.get("currency", "USD")),
+            "cash": float(data.get("cash", 0.0)),
+            "equity": float(data.get("equity", 0.0)),
+            "buying_power": float(data.get("buying_power", 0.0)),
+            "trading_blocked": bool(data.get("trading_blocked", False)),
+        }
+
+    def get_balance(self) -> dict[str, float]:
+        """Standardized balance alias."""
+        return self.get_account_balance()
+
+    def get_market_status(self) -> dict[str, Any]:
+        """Fetch US equity market clock from GET /v2/clock."""
+        data = self._request("GET", "/v2/clock")
+        return {
+            "is_open": bool(data.get("is_open", False)),
+            "timestamp": data.get("timestamp"),
+            "next_open": data.get("next_open"),
+            "next_close": data.get("next_close"),
+        }
+
+    def get_account_balance(self) -> dict[str, float]:
+        """Fetch account cash, equity, and buying power from GET /v2/account."""
+        data = self._request("GET", "/v2/account")
         return {
             "cash": float(data.get("cash", 0.0)),
             "equity": float(data.get("equity", 0.0)),
@@ -85,13 +148,7 @@ class AlpacaBrokerAdapter:
 
     def get_positions(self) -> list[Position]:
         """Fetch open positions from GET /v2/positions."""
-        resp = self._client.get("/v2/positions")
-        if resp.status_code >= 400:
-            raise BrokerAdapterError(
-                f"Alpaca /v2/positions failed with HTTP {resp.status_code}.",
-                context={"status_code": resp.status_code},
-            )
-        rows = resp.json()
+        rows = self._request("GET", "/v2/positions")
         now = datetime.now(tz=UTC)
         positions: list[Position] = []
         for row in rows:
@@ -127,15 +184,16 @@ class AlpacaBrokerAdapter:
             "client_order_id": order.client_order_id,
         }
         if order.limit_price is not None:
-            payload["limit_price"] = str(order.limit_price)
+            if order.order_type == OrderType.STOP:
+                payload["stop_price"] = str(order.limit_price)
+            else:
+                payload["limit_price"] = str(order.limit_price)
+        if order.stop_loss is not None and order.take_profit is not None:
+            payload["order_class"] = "bracket"
+            payload["take_profit"] = {"limit_price": str(order.take_profit)}
+            payload["stop_loss"] = {"stop_price": str(order.stop_loss)}
 
-        resp = self._client.post("/v2/orders", json=payload)
-        if resp.status_code >= 400:
-            raise BrokerAdapterError(
-                f"Alpaca POST /v2/orders failed with HTTP {resp.status_code}.",
-                context={"status_code": resp.status_code},
-            )
-        data = resp.json()
+        data = self._request("POST", "/v2/orders", json=payload)
         return OrderResult(
             order_id=str(data["id"]),
             client_order_id=str(data.get("client_order_id", order.client_order_id)),
@@ -152,13 +210,7 @@ class AlpacaBrokerAdapter:
 
     def get_order_status(self, order_id: str) -> OrderResult:
         """Verify order status via GET /v2/orders/{order_id}."""
-        resp = self._client.get(f"/v2/orders/{order_id}")
-        if resp.status_code >= 400:
-            raise BrokerAdapterError(
-                f"Alpaca GET /v2/orders/{order_id} failed with HTTP {resp.status_code}.",
-                context={"order_id": order_id},
-            )
-        data = resp.json()
+        data = self._request("GET", f"/v2/orders/{order_id}")
         return OrderResult(
             order_id=str(data["id"]),
             client_order_id=str(data.get("client_order_id", "")),
@@ -177,7 +229,12 @@ class AlpacaBrokerAdapter:
             raise LiveExecutionUnauthorizedError(
                 "AlpacaBrokerAdapter is in read_only mode; order cancellation blocked."
             )
-        resp = self._client.delete(f"/v2/orders/{order_id}")
+        try:
+            resp = self._client.delete(f"/v2/orders/{order_id}")
+        except httpx.TimeoutException as exc:
+            raise BrokerAdapterError(
+                f"Alpaca DELETE /v2/orders/{order_id} timed out.", context={"order_id": order_id}
+            ) from exc
         if resp.status_code >= 400:
             raise BrokerAdapterError(
                 f"Alpaca DELETE /v2/orders/{order_id} failed with HTTP {resp.status_code}.",

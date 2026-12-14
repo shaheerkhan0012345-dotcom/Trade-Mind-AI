@@ -68,12 +68,23 @@ When a user asks for market analysis, a trade setup, or execution support:
    - Apply the rules in `rules/` for analysis structure, signal qualification,
      and risk sizing before proposing any trade idea.
 3. **Invoke Layer 2 Intelligence (When Available)**
-   - Use the typed interfaces in `trademind.core.interfaces` to fetch market
-     data, news, and calendar events, compute indicators, classify market
-     regime, and generate a `TradeSignal`.
-   - Never fabricate live prices, news, or indicator values. If no live data
-     provider is configured, state clearly that data is unavailable or that the
-     analysis is conceptual/hypothetical.
+   - Route conversational requests through the Python engine instead of
+     duplicating calculations in prose:
+     - CLI: `python -m trademind skill --query "<user request>"` (or `analyze`,
+       `doctor`, `news`, `paper`, `performance`).
+     - MCP (`TradeMindMCPTools`): `get_market_price`, `get_historical_candles`,
+       `get_market_overview`, `search_financial_news`, `get_economic_calendar`,
+       `get_asset_information`, `calculate_indicators`, `analyze_market`,
+       `evaluate_strategies_and_signal`, `get_paper_portfolio`,
+       `get_performance_summary`.
+   - If the instrument or timeframe is ambiguous, ask a concise clarification
+     question—never guess an instrument or fabricate prices, indicators, or news.
+   - Structure trading-analysis responses into all 11 sections:
+     (1) Market & instrument, (2) Data timestamp & freshness, (3) Market
+     condition, (4) Relevant technical evidence, (5) News & event context,
+     (6) Strategy evaluations, (7) Signal (`BUY`, `SELL`, or `NO_TRADE`),
+     (8) Entry & invalidation, (9) Stop loss & targets, (10) Position sizing &
+     risk, (11) Reasons & limitations.
 4. **Enforce Risk Governance Before Layer 3 Execution**
    - Every proposed signal must include entry, stop-loss, take-profit/targets,
      risk-reward ratio, position size, and invalidation criteria.

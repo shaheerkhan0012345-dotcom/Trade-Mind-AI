@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from trademind.core.exceptions import MarketDataError
 from trademind.core.models import AssetClass, OHLCVBar, Timeframe
+from trademind.intelligence.market_data.markets import is_expected_market_gap
 from trademind.intelligence.market_data.schemas import DataFreshness
 
 _TF_DELTAS: dict[Timeframe, timedelta] = {
@@ -193,6 +194,9 @@ class MarketDataNormalizer:
             if (
                 valid_bars[i].timeframe not in (Timeframe.D1, Timeframe.W1)
                 and dt_sec > expected_sec * 1.5
+                and not is_expected_market_gap(
+                    asset_class, valid_bars[i - 1].timestamp, valid_bars[i].timestamp
+                )
             ):
                 gap_count += 1
             prev_close = valid_bars[i - 1].close

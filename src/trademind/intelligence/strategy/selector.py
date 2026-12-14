@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from trademind.core.logging import get_logger
-from trademind.core.models import MarketAnalysis, MarketRegime, SignalDirection
+from trademind.core.models import AssetClass, MarketAnalysis, MarketRegime, SignalDirection
 from trademind.intelligence.analysis.schemas import TechnicalAnalysisReport
 from trademind.intelligence.strategy.catalog import STRATEGY_CATALOG
 from trademind.intelligence.strategy.schemas import (
@@ -28,6 +28,7 @@ class StrategyEvaluationEngine:
         htf_bias: SignalDirection | None = None,
         event_blackout_active: bool = False,
         low_liquidity: bool = False,
+        asset_class: AssetClass | None = None,
     ) -> list[StrategyEvaluationResult]:
         """Score every strategy in the catalog against actual evidence."""
         results: list[StrategyEvaluationResult] = []
@@ -41,6 +42,7 @@ class StrategyEvaluationEngine:
                     htf_bias=htf_bias,
                     event_blackout_active=event_blackout_active,
                     low_liquidity=low_liquidity,
+                    asset_class=asset_class,
                 )
             except Exception as exc:
                 logger.exception("Strategy evaluation failed for %s: %s", name, exc)
@@ -69,6 +71,7 @@ class StrategyEvaluationEngine:
         htf_bias: SignalDirection | None = None,
         event_blackout_active: bool = False,
         low_liquidity: bool = False,
+        asset_class: AssetClass | None = None,
     ) -> StrategyEvaluationResult:
         readings = report.indicator_readings
         adx_val = readings.get("adx_14")
@@ -79,6 +82,11 @@ class StrategyEvaluationEngine:
 
         matched: list[str] = []
         failed: list[str] = []
+
+        if asset_class is not None and asset_class not in strat.supported_markets:
+            failed.append(f"Strategy '{name}' is not supported for '{asset_class.value}' market.")
+        if strat.requires_reliable_volume and report.volume.average_volume <= 0:
+            failed.append(f"Strategy '{name}' requires reliable volume, which is unavailable.")
 
         if event_blackout_active:
             failed.append("Tier-1 macroeconomic event blackout is active.")

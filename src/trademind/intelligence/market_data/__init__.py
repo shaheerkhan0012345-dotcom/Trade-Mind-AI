@@ -32,6 +32,13 @@ from trademind.intelligence.market_data.fallback import (
 )
 from trademind.intelligence.market_data.finnhub import FinnhubAdapter
 from trademind.intelligence.market_data.fmp import FMPAdapter
+from trademind.intelligence.market_data.markets import (
+    MARKET_PROFILES,
+    MarketProfile,
+    detect_market_session,
+    get_market_profile,
+    is_expected_market_gap,
+)
 from trademind.intelligence.market_data.normalizer import (
     DataQualityTier,
     MarketDataNormalizer,
@@ -42,6 +49,12 @@ from trademind.intelligence.market_data.normalizer import (
 from trademind.intelligence.market_data.registry import (
     MarketDataRegistry,
     assert_realtime_or_allowed,
+)
+from trademind.intelligence.market_data.resolver import (
+    MarketReadinessStatus,
+    ResolvedMarketRequest,
+    evaluate_market_readiness,
+    resolve_conversational_request,
 )
 from trademind.intelligence.market_data.schemas import (
     CommodityCategory,
@@ -60,6 +73,7 @@ from trademind.intelligence.market_data.symbols import map_symbol_for_provider
 
 __all__ = [
     "COMMODITY_SPECS",
+    "MARKET_PROFILES",
     "PROVIDER_CAPABILITIES",
     "AlphaVantageAdapter",
     "BaseMarketDataAdapter",
@@ -79,13 +93,16 @@ __all__ = [
     "ForexPairMetrics",
     "MarketDataNormalizer",
     "MarketDataRegistry",
+    "MarketProfile",
     "MarketQuote",
+    "MarketReadinessStatus",
     "NormalizationResult",
     "NormalizedCandle",
     "OHLCVSeries",
     "ProviderAttribution",
     "ProviderCapabilities",
     "ProviderHealthStatus",
+    "ResolvedMarketRequest",
     "assert_provider_supports",
     "assert_realtime_or_allowed",
     "build_forex_pair_metrics",
@@ -96,10 +113,15 @@ __all__ = [
     "calculate_pip_value_usd",
     "classify_forex_pair",
     "classify_freshness",
+    "detect_market_session",
+    "evaluate_market_readiness",
     "evaluate_stablecoin_peg",
     "get_active_fx_sessions",
+    "get_market_profile",
     "get_provider_capabilities",
+    "is_expected_market_gap",
     "map_symbol_for_provider",
     "normalize_symbol_format",
     "normalize_timestamp",
+    "resolve_conversational_request",
 ]

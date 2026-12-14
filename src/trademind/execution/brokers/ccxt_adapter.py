@@ -59,6 +59,7 @@ class CCXTBrokerAdapter:
     ) -> None:
         self._client = client
         self.sandbox = sandbox
+        self.is_sandbox = sandbox
         self.read_only = read_only
         self.quote_currency = quote_currency
         self.capabilities = BrokerCapabilities(
@@ -68,6 +69,29 @@ class CCXTBrokerAdapter:
         )
         if sandbox:
             self._client.set_sandbox_mode(True)
+
+    def connect(self) -> dict[str, Any]:
+        """Verify CCXT sandbox connectivity and return account summary."""
+        return self.get_account()
+
+    def get_account(self) -> dict[str, Any]:
+        """Return normalized CCXT account summary."""
+        bal = self.get_account_balance()
+        return {
+            "broker": "ccxt",
+            "environment": "sandbox" if self.sandbox else "live",
+            "status": "ACTIVE",
+            "currency": self.quote_currency,
+            **bal,
+        }
+
+    def get_balance(self) -> dict[str, float]:
+        """Standardized balance alias."""
+        return self.get_account_balance()
+
+    def get_market_status(self) -> dict[str, Any]:
+        """Crypto spot/perp exchanges operate 24/7."""
+        return {"is_open": True, "schedule": "24/7"}
 
     def get_account_balance(self) -> dict[str, float]:
         try:

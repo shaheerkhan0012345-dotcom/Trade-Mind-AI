@@ -291,6 +291,7 @@ class CentralIntelligenceEngine:
             htf_bias=htf_bias,
             event_blackout_active=event_blackout,
             low_liquidity=low_liquidity,
+            asset_class=request.market,
         )
         eligible = [e for e in evaluations if e.eligible]
         preferred_strategy = eligible[0].strategy.name if eligible else None

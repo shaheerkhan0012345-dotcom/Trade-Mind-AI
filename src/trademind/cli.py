@@ -359,6 +359,17 @@ def main(argv: list[str] | None = None) -> int:
     rep_p.add_argument("--state-dir", default="data")
     rep_p.add_argument("--out", default=None, help="Optional file path to export JSON report")
 
+    an_p = sub.add_parser("analyze", help="Resolve a conversational market request and analyze")
+    an_p.add_argument(
+        "--query", required=True, help="e.g. 'Analyze BTCUSDT on the 1-hour timeframe'"
+    )
+    an_p.add_argument("--offline", action="store_true", help="Skip live network retrieval")
+
+    sk_p = sub.add_parser("skill", help="Route any conversational skill request through Python")
+    sk_p.add_argument("--query", required=True, help="Conversational trading question/command")
+    sk_p.add_argument("--state-dir", default="data")
+    sk_p.add_argument("--offline", action="store_true", help="Skip live network retrieval")
+
     args = parser.parse_args(argv)
     settings = get_settings()
 
@@ -498,6 +509,218 @@ def main(argv: list[str] | None = None) -> int:
             out_p.parent.mkdir(parents=True, exist_ok=True)
             out_p.write_text(content, encoding="utf-8")
         print(content)
+        return 0
+
+    if args.command == "analyze":
+        from datetime import UTC, datetime
+
+        from trademind.intelligence.market_data import (
+            DataQualityTier,
+            MarketDataNormalizer,
+            evaluate_market_readiness,
+            resolve_conversational_request,
+        )
+        from trademind.intelligence.strategy.pipeline import CentralIntelligenceEngine
+        from trademind.intelligence.strategy.schemas import AnalysisRequest
+
+        resolved = resolve_conversational_request(args.query)
+        readiness = evaluate_market_readiness(resolved, settings=settings)
+        analysis_summary: dict[str, Any] | None = None
+
+        if not args.offline and resolved.asset_class == AssetClass.CRYPTO:
+            adapter = BinanceAdapter()
+            try:
+                raw_bars = adapter.fetch_ohlcv(resolved.symbol, resolved.timeframe, limit=60)
+                readiness.provider_reachable = True
+                readiness.data_retrieved = bool(raw_bars)
+                norm = MarketDataNormalizer().normalize(
+                    raw_bars,
+                    asset_class=resolved.asset_class,
+                    provider="binance",
+                    max_age_seconds=float(settings.monitoring.max_candle_age_seconds),
+                )
+                readiness.data_validated = norm.quality_tier not in (
+                    DataQualityTier.MISSING,
+                    DataQualityTier.INVALID,
+                )
+                bars = [c.to_ohlcv_bar() for c in norm.candles]
+                if bars:
+                    req = AnalysisRequest(
+                        symbol=resolved.symbol,
+                        market=resolved.asset_class,
+                        exchange="binance",
+                        timeframe=resolved.timeframe,
+                        analysis_date=datetime.now(tz=UTC),
+                    )
+                    dec = CentralIntelligenceEngine().run(
+                        req, ltf_bars=bars, data_quality=norm.quality_tier.value
+                    )
+                    analysis_summary = {
+                        "decision": dec.decision.value,
+                        "market_regime": dec.market_regime.value,
+                        "preferred_strategy": dec.preferred_strategy,
+                        "data_quality": dec.data_quality,
+                        "no_trade_conditions": dec.no_trade_conditions,
+                    }
+            finally:
+                adapter.close()
+
+        print(
+            json.dumps(
+                {
+                    "resolved": resolved.model_dump(mode="json"),
+                    "readiness": readiness.model_dump(mode="json"),
+                    "analysis": analysis_summary,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "skill":
+        from trademind.intelligence.market_data import evaluate_market_readiness
+        from trademind.intelligence.skill_router import (
+            ConversationalIntent,
+            parse_conversational_intent,
+        )
+        from trademind.mcp.tools import TradeMindMCPTools
+
+        parsed = parse_conversational_intent(args.query)
+        payload: dict[str, Any] = {"parsed": parsed.model_dump(mode="json")}
+        tools = TradeMindMCPTools(market_adapter=None if args.offline else BinanceAdapter())
+        try:
+            if parsed.intent == ConversationalIntent.CLARIFICATION_NEEDED:
+                payload["response"] = {
+                    "clarification_needed": True,
+                    "question": parsed.clarification_question,
+                }
+            elif parsed.intent == ConversationalIntent.SHOW_PAPER_POSITIONS:
+                payload["response"] = tools.get_paper_portfolio(state_dir=args.state_dir)
+            elif parsed.intent == ConversationalIntent.EXPLAIN_LATEST_SIGNAL:
+                port = tools.get_paper_portfolio(state_dir=args.state_dir)
+                payload["response"] = {
+                    "latest_signal": port.get("latest_signal"),
+                    "note": (
+                        "Explains recorded signal direction, strategy evaluations, "
+                        "and rejection reasons."
+                    ),
+                }
+            elif parsed.intent == ConversationalIntent.EXPLAIN_TRADE_RISK:
+                port = tools.get_paper_portfolio(state_dir=args.state_dir)
+                payload["response"] = {
+                    "risk_limits": settings.risk.model_dump(mode="json"),
+                    "portfolio": port["portfolio"],
+                    "live_trading_enabled": settings.execution.live_trading_enabled,
+                }
+            elif parsed.intent in (
+                ConversationalIntent.ANALYZE_INSTRUMENT,
+                ConversationalIntent.COMPARE_INSTRUMENTS,
+            ):
+                results_list: list[dict[str, Any]] = []
+                for req_item in parsed.resolved_requests:
+                    readiness = evaluate_market_readiness(req_item, settings=settings)
+                    entry: dict[str, Any] = {
+                        "resolved": req_item.model_dump(mode="json"),
+                        "readiness": readiness.model_dump(mode="json"),
+                    }
+                    if not args.offline and req_item.asset_class == AssetClass.CRYPTO:
+                        entry["analysis_11_sections"] = tools.evaluate_strategies_and_signal(
+                            req_item.symbol,
+                            market=req_item.asset_class.value,
+                            timeframe=req_item.timeframe.value,
+                            create_proposal_dir=args.state_dir,
+                        )
+                    results_list.append(entry)
+                payload["response"] = results_list
+            elif parsed.intent == ConversationalIntent.SCAN_MARKET:
+                payload["response"] = {
+                    "market": parsed.market_category.value if parsed.market_category else None,
+                    "note": "Specify configured watchlist symbols or API keys for scanning.",
+                }
+            elif parsed.intent == ConversationalIntent.REVIEW_PENDING_SIGNALS:
+                from trademind.execution.approval import ApprovalWorkflowStore
+
+                store = ApprovalWorkflowStore(Path(args.state_dir) / "signal_approvals.json")
+                payload["response"] = [p.model_dump(mode="json") for p in store.list_pending()]
+            elif parsed.intent == ConversationalIntent.VIEW_APPROVAL_HISTORY:
+                from trademind.execution.approval import ApprovalWorkflowStore
+
+                store = ApprovalWorkflowStore(Path(args.state_dir) / "signal_approvals.json")
+                payload["response"] = [p.model_dump(mode="json") for p in store.list_history()]
+            elif parsed.intent == ConversationalIntent.REJECT_SIGNAL and parsed.target_signal_id:
+                from trademind.execution.approval import ApprovalWorkflowStore
+
+                store = ApprovalWorkflowStore(Path(args.state_dir) / "signal_approvals.json")
+                payload["response"] = store.reject(parsed.target_signal_id).model_dump(mode="json")
+            elif parsed.intent == ConversationalIntent.CANCEL_SIGNAL and parsed.target_signal_id:
+                from trademind.execution.approval import ApprovalWorkflowStore
+
+                store = ApprovalWorkflowStore(Path(args.state_dir) / "signal_approvals.json")
+                payload["response"] = store.cancel(parsed.target_signal_id).model_dump(mode="json")
+            elif (
+                parsed.intent == ConversationalIntent.APPROVE_SIGNAL
+                and parsed.explicit_approval
+                and parsed.target_signal_id
+            ):
+                from trademind.execution.approval import ApprovalWorkflowStore
+
+                store = ApprovalWorkflowStore(Path(args.state_dir) / "signal_approvals.json")
+                approved = store.approve(
+                    parsed.target_signal_id, mode=parsed.requested_execution_mode
+                )
+                paper_path = Path(args.state_dir) / "paper_state.json"
+                paper = (
+                    PaperTradingEngine.load_state(paper_path)
+                    if paper_path.is_file()
+                    else PaperTradingEngine()
+                )
+                ref_p = approved.current_reference_price
+                if not args.offline and approved.market == AssetClass.CRYPTO:
+                    q = BinanceAdapter().fetch_quote(approved.instrument)
+                    ref_p = q.last_price
+                executed_prop = store.execute_approved(
+                    parsed.target_signal_id,
+                    paper_engine=paper,
+                    current_price=ref_p,
+                    settings=settings,
+                )
+                paper.save_state(paper_path)
+                payload["response"] = executed_prop.model_dump(mode="json")
+            elif parsed.intent == ConversationalIntent.SANDBOX_LAST_ORDER:
+                from trademind.execution.sandbox import SandboxExecutionCoordinator
+
+                coord = SandboxExecutionCoordinator(Path(args.state_dir) / "sandbox_orders.json")
+                last_ord = coord.get_last_order()
+                payload["response"] = (
+                    last_ord.model_dump(mode="json")
+                    if last_ord
+                    else {"message": "No sandbox orders recorded."}
+                )
+            elif parsed.intent in (
+                ConversationalIntent.SANDBOX_ACCOUNT,
+                ConversationalIntent.SANDBOX_POSITIONS,
+                ConversationalIntent.SANDBOX_CANCEL_ORDER,
+            ):
+                if not settings.execution.sandbox_enabled or not settings.execution.sandbox_api_key:
+                    payload["response"] = {
+                        "sandbox_connected": False,
+                        "message": (
+                            "Sandbox broker not configured. Set "
+                            "TRADEMIND_EXECUTION__SANDBOX_ENABLED=true, "
+                            "TRADEMIND_EXECUTION__SANDBOX_API_KEY, and "
+                            "TRADEMIND_EXECUTION__SANDBOX_API_SECRET."
+                        ),
+                    }
+                else:
+                    payload["response"] = {
+                        "sandbox_configured": True,
+                        "broker": settings.execution.sandbox_broker,
+                    }
+        finally:
+            if tools._market is not None and hasattr(tools._market, "close"):
+                tools._market.close()
+
+        print(json.dumps(payload, indent=2))
         return 0
 
     return 1

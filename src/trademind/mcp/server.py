@@ -41,6 +41,9 @@ def create_mcp_server(tools: TradeMindMCPTools | None = None) -> Any:
         tools.get_asset_information,
         tools.calculate_indicators,
         tools.analyze_market,
+        tools.evaluate_strategies_and_signal,
+        tools.get_paper_portfolio,
+        tools.get_performance_summary,
     ):
         mcp.add_tool(fn)
 

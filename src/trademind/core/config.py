@@ -67,6 +67,11 @@ class ExecutionSettings(BaseModel):
     broker_api_key: SecretStr | None = None
     broker_api_secret: SecretStr | None = None
     broker_base_url: str | None = None
+    sandbox_enabled: bool = False
+    sandbox_broker: str = "alpaca_paper"
+    sandbox_api_key: SecretStr | None = None
+    sandbox_api_secret: SecretStr | None = None
+    sandbox_base_url: str | None = None
     initial_paper_balance: float = Field(default=100_000.0, gt=0.0)
     simulated_fee_bps: float = Field(default=5.0, ge=0.0, le=100.0)
     simulated_slippage_bps: float = Field(default=3.0, ge=0.0, le=100.0)
@@ -123,6 +128,8 @@ class Settings(BaseSettings):
             self.calendar.api_key,
             self.execution.broker_api_key,
             self.execution.broker_api_secret,
+            self.execution.sandbox_api_key,
+            self.execution.sandbox_api_secret,
         ]
         secrets: list[str] = []
         for item in candidates:

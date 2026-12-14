@@ -59,6 +59,8 @@ class StrategyDefinition(BaseModel):
     stop_loss_methodology: str
     risk_constraints: list[str]
     known_limitations: list[str]
+    supported_markets: list[AssetClass] = Field(default_factory=lambda: list(AssetClass))
+    requires_reliable_volume: bool = False
 
 
 class StrategyEvaluationResult(BaseModel):

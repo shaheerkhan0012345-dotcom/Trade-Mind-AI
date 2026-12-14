@@ -2,6 +2,15 @@
 
 All notable changes to TradeMind AI will be documented in this file.
 
+## [0.3.0] — 2026-12-14 (Phase 14: Operational Readiness, Skill Integration, Approval & Sandbox)
+
+### Added
+- **Phase 14.1 Multi-Market Readiness**: `MarketProfile` & `MARKET_PROFILES`, `detect_market_session`, `is_expected_market_gap` (preventing false weekend-gap penalties), `resolve_conversational_request`, `evaluate_market_readiness`, `analyze` CLI command, and market/volume-aware strategy compatibility.
+- **Phase 14.2 Conversational AI Skill Integration**: `parse_conversational_intent`, 11-section `SkillAnalysisResponse`, expanded `TradeMindMCPTools` (`evaluate_strategies_and_signal`, `get_paper_portfolio`, `get_performance_summary`, `execute_paper_signal`), `skill` CLI command, and `docs/SKILL_INTEGRATION_GUIDE.md`.
+- **Phase 14.3 Manual Signal Review & Approval Workflow**: `ApprovalWorkflowStore`, `ReviewLifecycleState` (`ANALYZED`..`EXECUTED`/`FAILED`/`EXPIRED`/`CANCELLED`/`INVALIDATED`), `order_params_hash` tampering guard, pre-execution safety revalidation, and `docs/APPROVAL_WORKFLOW_GUIDE.md`.
+- **Phase 14.4 Broker & Exchange Sandbox Integration**: Standardized `connect()`, `get_account()`, `get_balance()`, `get_market_status()` on `AlpacaBrokerAdapter` & `CCXTBrokerAdapter`, `SandboxExecutionCoordinator` (`data/sandbox_orders.json`), `.env.example` sandbox settings, and `docs/SANDBOX_INTEGRATION_GUIDE.md`.
+- **Phase 14.5 Final Release Audit**: `docs/FINAL_RELEASE_REPORT.md` with full verification evidence.
+
 ## [0.2.0] — 2026-12-13 (Phase 13)
 
 ### Added

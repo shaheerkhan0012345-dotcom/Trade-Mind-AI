@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trademind.core.models import MarketRegime
+from trademind.core.models import AssetClass, MarketRegime
 from trademind.intelligence.strategy.schemas import StrategyDefinition
 
 STRATEGY_CATALOG: dict[str, StrategyDefinition] = {
@@ -77,6 +77,8 @@ STRATEGY_CATALOG: dict[str, StrategyDefinition] = {
         known_limitations=[
             "Vulnerable to false breakouts in thin liquidity.",
         ],
+        supported_markets=[AssetClass.CRYPTO, AssetClass.EQUITY, AssetClass.COMMODITY],
+        requires_reliable_volume=True,
     ),
     "range_trading": StrategyDefinition(
         name="range_trading",
@@ -150,5 +152,7 @@ STRATEGY_CATALOG: dict[str, StrategyDefinition] = {
         known_limitations=[
             "Wide stops require smaller position sizes; high whipsaw risk on news spikes.",
         ],
+        supported_markets=[AssetClass.CRYPTO, AssetClass.EQUITY, AssetClass.COMMODITY],
+        requires_reliable_volume=True,
     ),
 }

@@ -25,22 +25,25 @@
 
 ## Documentation Index
 
-- **Getting Started**: [Quickstart](docs/QUICKSTART.md) | [Installation](docs/INSTALLATION.md) | [API Setup](docs/API_SETUP.md) | [Integrations](docs/INTEGRATIONS.md)
+- **Getting Started**: [Quickstart](docs/QUICKSTART.md) | [Installation](docs/INSTALLATION.md) | [API Setup](docs/API_SETUP.md) | [Integrations](docs/INTEGRATIONS.md) | [Multi-Market Support](docs/MULTI_MARKET_SUPPORT.md) | [Skill Integration](docs/SKILL_INTEGRATION_GUIDE.md)
 - **Architecture & Modules**: [Architecture](docs/ARCHITECTURE.md) | [Trading Knowledge Guide](docs/TRADING_KNOWLEDGE_GUIDE.md) | [Signal Format](docs/SIGNAL_FORMAT.md)
-- **Risk & Execution**: [Risk Management](docs/RISK_MANAGEMENT.md) | [Backtesting](docs/BACKTESTING.md) | [Paper Trading](docs/PAPER_TRADING.md) | [Paper Trading Validation Guide](docs/PAPER_TRADING_GUIDE.md) | [Data Quality](docs/DATA_QUALITY_GUIDE.md) | [Signal Performance](docs/SIGNAL_PERFORMANCE_GUIDE.md)
-- **Release & Verification**: [Feature Checklist](docs/FEATURE_CHECKLIST.md) | [Real API Verification](docs/REAL_API_VERIFICATION.md) | [Phase 13 Report](docs/PHASE_13_IMPLEMENTATION_REPORT.md) | [Roadmap](DEVELOPMENT_ROADMAP.md) | [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md)
+- **Risk & Execution**: [Risk Management](docs/RISK_MANAGEMENT.md) | [Backtesting](docs/BACKTESTING.md) | [Paper Trading](docs/PAPER_TRADING.md) | [Paper Trading Validation Guide](docs/PAPER_TRADING_GUIDE.md) | [Approval Workflow](docs/APPROVAL_WORKFLOW_GUIDE.md) | [Sandbox Integration](docs/SANDBOX_INTEGRATION_GUIDE.md) | [Scheduler & Operations](docs/SCHEDULER_AND_OPERATIONS_GUIDE.md) | [Data Quality](docs/DATA_QUALITY_GUIDE.md) | [Signal Performance](docs/SIGNAL_PERFORMANCE_GUIDE.md)
+- **Release & Verification**: [Final Release Report](docs/FINAL_RELEASE_REPORT.md) | [Feature Checklist](docs/FEATURE_CHECKLIST.md) | [Real API Verification](docs/REAL_API_VERIFICATION.md) | [Phase 13 Report](docs/PHASE_13_IMPLEMENTATION_REPORT.md) | [Roadmap](DEVELOPMENT_ROADMAP.md) | [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md)
 
 ---
 
 ## Quick Verification
 
-```bash
+```powershell
 python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-ruff check src tests scripts
+ruff format --check src tests
+ruff check .
 mypy src
-pytest -v
+pytest -q
+python -m trademind doctor
+python -m trademind skill --query "Analyze BTCUSDT on the 15-minute timeframe."
 ```
 
 ## License
