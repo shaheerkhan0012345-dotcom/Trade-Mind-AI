@@ -2,6 +2,15 @@
 
 All notable changes to TradeMind AI will be documented in this file.
 
+## [0.4.0] — 2026-12-15 (Phases 21–28: Standalone Quantitative Claude Skill Release)
+
+### Added
+- **Standalone Quantitative Engine (`scripts/standalone_analyze.py`)**: Zero-dependency Python 3.11+ stdlib-only CSV/JSON OHLCV validator, technical indicators (SMA, EMA, RSI, MACD, ATR, ADX, Bollinger Bands), market structure (swings, HH/HL/LH/LL, BOS/CHoCH, S/R), 6-strategy evaluator, `BUY`/`SELL`/`NO_TRADE` signal generator, and verified-metadata risk sizing.
+- **Dual-Mode & Combined Analysis (`SKILL.md`, `docs/DUAL_MODE_ANALYSIS.md`)**: Preserved Screenshot-only Visual Analysis, added Quantitative CSV/JSON Analysis and Combined Screenshot+OHLCV comparison with 15-section unified report and provenance tags (`[visually_estimated]`, `[quantitatively_calculated]`, `[user_provided]`).
+- **Multi-Market Standalone Compatibility**: Full support and market-specific handling for `crypto`, `forex`, `equity`/`stocks`, `index`/`indices`, and `commodity`/`commodities`, including session-aware gap classification and symbol ambiguity detection.
+- **Automated Secret Scanning (`scripts/secret_scan.py`)**: Scans repository and Skill ZIPs for sensitive filenames, tokens, keys, embedded credentials, and unsafe execution configs without printing discovered secrets.
+- **Release Documentation & Examples**: `docs/SUPPORTED_MARKETS.md`, `docs/LIMITATIONS.md`, `examples/sample_btcusdt_1h.csv`, `examples/sample_eurusd_1h.csv`, and Phase 22–28 audit/QA/release reports.
+
 ## [0.3.0] — 2026-12-14 (Phase 14: Operational Readiness, Skill Integration, Approval & Sandbox)
 
 ### Added

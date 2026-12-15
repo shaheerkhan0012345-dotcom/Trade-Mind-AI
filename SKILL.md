@@ -67,7 +67,13 @@ When a user asks for market analysis, a trade setup, or execution support:
      - **Risk, Execution, Quant & Compliance**: `17`–`19` (Risk, Money Management, Execution), `20`–`22` (Quant, Backtesting, Evaluation), `23`–`25` (Psychology, Portfolio Monitoring, Regulations).
    - Apply the rules in `rules/` for analysis structure, signal qualification,
      and risk sizing before proposing any trade idea.
-3. **Invoke Layer 2 Intelligence (When Runtime/MCP Is Available)**
+3. **Select Analysis Mode Automatically (Preserving Screenshot & Standalone Modes)**
+   - **Screenshot only** → **Visual Analysis Mode**: Inspect uploaded chart screenshot using `knowledge/README.md` (modules `05`–`10`) and `rules/README.md`. Identify visible structure, S/R, plotted indicators, entry/SL/targets, and uncertainty. Never present visual estimates as exact quantitative calculations; disclose unreadable price labels or missing indicators.
+   - **OHLCV CSV or JSON only** → **Quantitative Analysis Mode**: When Claude's code-execution tool is available, run `python scripts/standalone_analyze.py <uploaded_file> --symbol <SYM> --market <MARKET> --timeframe <TF>` (stdlib only, no MCP/internet/API keys/user Python install required; see `references/DUAL_MODE_ANALYSIS.md`). If code execution is unavailable or fails, explain the limitation in plain language and never fabricate indicators or signals.
+   - **Screenshot + OHLCV CSV/JSON** → **Combined Analysis Mode**: Perform Visual Analysis and Quantitative Analysis independently, then compare trend, structure, momentum, S/R, indicators, strategy direction, entry, SL, and R:R. Never force agreement; if they conflict, explain why and emit `NO_TRADE`.
+   - **Error Handling**: If an uploaded file has an unsupported format, missing OHLCV columns, invalid candles, insufficient history (`< 30` bars), or missing market metadata (e.g., Forex pip value or Index/Commodity contract multiplier), explain the issue clearly in plain language and return `NO_TRADE` or omit unverified sizing rather than guessing.
+   - **Unified Report Format**: Present all 15 sections (`Market and timeframe`, `Analysis mode`, `Data quality`, `Market direction`, `Market structure`, `Indicator analysis`, `Strategy evaluation`, `Entry`, `Stop loss`, `Targets`, `Risk/reward`, `Confidence and uncertainty`, `Reasons supporting the decision`, `Reasons against the decision`, `Final result`) and tag values as `[visually_estimated]`, `[quantitatively_calculated]`, or `[user_provided]`.
+4. **Invoke Layer 2 Intelligence (When Local Runtime/MCP Is Connected)**
    - Never pretend Python or live market data is available if no CLI or MCP
      server is connected. When connected, route requests through:
      - CLI: `python -m trademind skill --query "<user request>"` (or `analyze`,
@@ -113,6 +119,7 @@ When a user asks for market analysis, a trade setup, or execution support:
 | `rules/README.md` | Analysis, signal-generation, and risk-management rules |
 | `references/INSTALLATION.md` | Platform-specific setup for Claude, Codex, Antigravity, Gemini CLI |
 | `references/CONVERSATIONAL_SIGNALS.md` | Signal generation, `NO_TRADE`, and explanation workflow |
+| `references/DUAL_MODE_ANALYSIS.md` | Screenshot, Quantitative CSV/JSON, Combined mode & 15-section report |
 | `references/RESEARCH_AND_BACKTESTING.md` | Backtesting, walk-forward, optimization, and metrics guide |
 | `references/SANDBOX_INTEGRATION_GUIDE.md` | Sandbox broker setup and order-status verification |
 | `references/RECOVERY_AND_BACKUPS.md` | Atomic persistence, SHA-256 backup, and restart recovery |

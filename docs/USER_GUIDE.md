@@ -101,6 +101,31 @@ Common errors: `NOT_CONFIGURED` means an API key for that optional provider is u
 
 ---
 
+## 4.5 Standalone Dual-Mode & Combined Examples (No MCP / No Local Python Required)
+
+1. **Uploading a BTC Chart Screenshot (Visual Mode)**:
+   - Upload a BTCUSDT chart image and ask: *"Analyze this BTCUSDT chart screenshot and propose a setup if valid."*
+   - TradeMind identifies visible structure, S/R, and plotted indicators, tags estimates as `[visually_estimated]`, and discloses unreadable labels.
+2. **Uploading BTC OHLCV CSV Data (Quantitative Mode)**:
+   - Upload `examples/sample_btcusdt_1h.csv` and ask: *"Analyze this BTCUSDT 1h CSV with \$10,000 equity and 1% risk."*
+   - Claude executes: `python scripts/standalone_analyze.py sample_btcusdt_1h.csv --symbol BTCUSDT --market crypto --timeframe 1h --equity 10000 --risk-pct 1.0`.
+3. **Uploading EURUSD OHLCV Data (Forex)**:
+   - Upload `examples/sample_eurusd_1h.csv` and ask: *"Analyze EURUSD 1h; pip value per lot is \$10."*
+   - Claude executes: `python scripts/standalone_analyze.py sample_eurusd_1h.csv --symbol EURUSD --market forex --timeframe 1h --equity 10000 --pip-value 10`.
+   - Without `--pip-value`, TradeMind still reports `stop_distance_pips` and sets `position_size_units = null` rather than inventing lot sizes.
+4. **Uploading Stock OHLCV Data (Equities)**:
+   - Upload `AAPL_1d.csv` and ask: *"Analyze AAPL daily stock data with \$10,000 equity."*
+   - Claude executes: `python scripts/standalone_analyze.py AAPL_1d.csv --symbol AAPL --market equity --timeframe 1d --equity 10000` (session gaps expected; shares sized when equity provided).
+5. **Uploading Both a Chart Screenshot and Historical CSV/JSON (Combined Mode)**:
+   - Upload both files and ask: *"Compare this chart screenshot with the OHLCV CSV and give me a unified report."*
+   - TradeMind runs both analyses independently, compares all 9 dimensions, and outputs the 15-section unified report—defaulting to `NO_TRADE` if they conflict.
+6. **Handling `NO_TRADE` Results**:
+   - When `< 30` bars, corrupt OHLC values, `R:R < 1.5`, conflicting strategies, or screenshot-vs-CSV conflicts occur, TradeMind returns `NO_TRADE` with explicit reasons and never fabricates entry/stop/target levels.
+
+See [SUPPORTED_MARKETS.md](SUPPORTED_MARKETS.md) and [LIMITATIONS.md](LIMITATIONS.md) for full details.
+
+---
+
 ## 5. Troubleshooting
 
 - **Skill not recognized in Claude**: Ensure `trademind-ai/SKILL.md` is inside the ZIP wrapper (`scripts/install_skill.py --validate-zip dist/trademind-ai-skill.zip`) and toggled on under **Customize -> Skills**.

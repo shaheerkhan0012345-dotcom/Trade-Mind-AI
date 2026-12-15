@@ -12,6 +12,11 @@ TradeMind AI is a portable, three-layer AI trading intelligence skill backed by 
 
 ## 1. What TradeMind AI Does & Main Capabilities
 
+- **Standalone Dual-Mode & Combined Claude Skill (`dist/trademind-ai-skill.zip`, `scripts/standalone_analyze.py`)**:
+  - Works in Claude without MCP, external servers, API keys, or local Python installation:
+    - **Screenshot Mode (Visual)**: Upload a chart screenshot for visual structure, S/R, indicator, and arithmetic R:R analysis.
+    - **Quantitative Mode (CSV/JSON)**: Upload OHLCV CSV/JSON (see `examples/sample_btcusdt_1h.csv`, `examples/sample_eurusd_1h.csv`) and Claude runs the stdlib-only `scripts/standalone_analyze.py` across all 5 markets.
+    - **Combined Mode**: Upload both a chart screenshot and OHLCV CSV/JSON for independent comparison and `NO_TRADE` conflict protection.
 - **25-Module Trading Knowledge Base (`knowledge/`, `rules/`)**: Researched Markdown modules covering market fundamentals, crypto, forex, equities/indices/commodities, price action, indicators, SMC, order flow, macro news, strategies, risk management, quantitative backtesting, and regulations.
 - **Multi-Market Intelligence Engine (`src/trademind/intelligence/`)**:
   - Technical indicators (`IndicatorEngine`), causal market structure (`AdvancedMarketStructureAnalyzer`), liquidity & S/R (`LiquiditySRAnalyzer`), contextual price action & FVGs (`AdvancedPriceActionAnalyzer`), and multi-timeframe confluence (`MultiTimeframeConfluenceEngine`).
@@ -140,6 +145,6 @@ Live external provider and broker sandbox integration suites (`tests/integration
 
 ## Documentation & Governance
 
-- **Guides**: [User Guide](docs/USER_GUIDE.md) | [Quickstart](docs/QUICKSTART.md) | [Installation](docs/INSTALLATION.md) | [Runtime & Tools](docs/RUNTIME_INSTALLATION_AND_TOOLS.md) | [Architecture](docs/ARCHITECTURE.md)
+- **Guides**: [User Guide](docs/USER_GUIDE.md) | [Quickstart](docs/QUICKSTART.md) | [Installation](docs/INSTALLATION.md) | [Dual-Mode Analysis](docs/DUAL_MODE_ANALYSIS.md) | [Supported Markets](docs/SUPPORTED_MARKETS.md) | [Limitations](docs/LIMITATIONS.md) | [Runtime & Tools](docs/RUNTIME_INSTALLATION_AND_TOOLS.md) | [Architecture](docs/ARCHITECTURE.md)
 - **Trading & Risk**: [Trading Knowledge Guide](docs/TRADING_KNOWLEDGE_GUIDE.md) | [Risk Management](docs/RISK_MANAGEMENT.md) | [Signal Format](docs/SIGNAL_FORMAT.md) | [Paper Trading Guide](docs/PAPER_TRADING_GUIDE.md) | [Research & Backtesting](docs/RESEARCH_AND_BACKTESTING.md)
 - **Project**: [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md) | [MIT License](LICENSE)

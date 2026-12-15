@@ -18,9 +18,11 @@ PORTABLE_EXTRA_FILES: tuple[tuple[str, str], ...] = (
         "references/SKILL_ARCHITECTURE_AND_INVOCATION.md",
     ),
     ("docs/CONVERSATIONAL_SIGNALS.md", "references/CONVERSATIONAL_SIGNALS.md"),
+    ("docs/DUAL_MODE_ANALYSIS.md", "references/DUAL_MODE_ANALYSIS.md"),
     ("docs/RESEARCH_AND_BACKTESTING.md", "references/RESEARCH_AND_BACKTESTING.md"),
     ("docs/SANDBOX_INTEGRATION_GUIDE.md", "references/SANDBOX_INTEGRATION_GUIDE.md"),
     ("docs/RECOVERY_AND_BACKUPS.md", "references/RECOVERY_AND_BACKUPS.md"),
+    ("scripts/standalone_analyze.py", "scripts/standalone_analyze.py"),
 )
 _EXCLUDED_NAMES = frozenset(
     {
