@@ -242,6 +242,7 @@ _COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "low": ("low", "l", "low_price"),
     "close": ("close", "c", "close_price", "price", "adj_close", "adj close"),
     "volume": ("volume", "vol", "v", "base_volume", "quote_volume"),
+    "is_closed": ("is_closed", "closed", "complete", "is_complete", "confirmed"),
 }
 
 
@@ -255,6 +256,7 @@ class OHLCVRow:
     low: float
     close: float
     volume: float
+    is_closed: bool | None = None
 
 
 @dataclass(slots=True)
@@ -272,10 +274,33 @@ class DataQualityReport:
     expected_session_gaps: int = 0
     unexpected_gaps: int = 0
     volume_available: bool = True
+    latest_candle_status: str = "unknown"
+    excluded_incomplete_count: int = 0
+    excluded_unverified_count: int = 0
+    total_excluded_candles: int = 0
+    timezone_assumption: str = (
+        "All timestamps are normalized to UTC; naive timestamps are assumed UTC."
+    )
     start_timestamp: str | None = None
     end_timestamp: str | None = None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+def _parse_bool_optional(raw: Any) -> tuple[bool, bool | None]:
+    """Return (valid_parse, parsed_bool_or_None)."""
+    if raw is None:
+        return True, None
+    if isinstance(raw, bool):
+        return True, raw
+    text = str(raw).strip().lower()
+    if not text:
+        return True, None
+    if text in {"true", "1", "yes", "y"}:
+        return True, True
+    if text in {"false", "0", "no", "n"}:
+        return True, False
+    return False, None
 
 
 def _parse_timestamp(raw: Any) -> datetime | None:
@@ -400,6 +425,9 @@ def load_and_validate_ohlcv(
     *,
     timeframe: str = "1h",
     asset_class: str = "crypto",
+    confirm_latest_closed: bool | None = None,
+    exclude_unverified_latest: bool = False,
+    exclude_incomplete: bool = True,
 ) -> tuple[list[OHLCVRow], DataQualityReport]:
     """Load CSV or JSON OHLCV data and validate strictly without silent repair."""
     fmt, raw_rows, parse_errors = _load_raw_records(path)
@@ -422,6 +450,7 @@ def load_and_validate_ohlcv(
         has_l, raw_l = _resolve_field(raw, "low")
         has_c, raw_c = _resolve_field(raw, "close")
         has_v, raw_v = _resolve_field(raw, "volume")
+        has_closed, raw_closed = _resolve_field(raw, "is_closed")
 
         if not (has_ts and has_o and has_h and has_l and has_c):
             quality.invalid_rows += 1
@@ -462,13 +491,27 @@ def load_and_validate_ohlcv(
                 continue
             v_val = parsed_v
 
+        closed_ok, closed_val = _parse_bool_optional(raw_closed) if has_closed else (True, None)
+        if not closed_ok:
+            quality.invalid_rows += 1
+            quality.errors.append(f"Row {idx}: invalid completeness flag {raw_closed!r}.")
+            continue
+
         if ts in seen_ts:
             quality.duplicate_timestamps += 1
             quality.errors.append(f"Row {idx}: duplicate candle timestamp {ts.isoformat()}.")
             continue
         seen_ts.add(ts)
         valid_rows.append(
-            OHLCVRow(timestamp=ts, open=o_val, high=h_val, low=l_val, close=c_val, volume=v_val)
+            OHLCVRow(
+                timestamp=ts,
+                open=o_val,
+                high=h_val,
+                low=l_val,
+                close=c_val,
+                volume=v_val,
+                is_closed=closed_val,
+            )
         )
 
     if quality.invalid_rows > 0 or quality.duplicate_timestamps > 0:
@@ -486,6 +529,69 @@ def load_and_validate_ohlcv(
             "Input candles were not sorted chronologically; sorted ascending by timestamp."
         )
         valid_rows.sort(key=lambda r: r.timestamp)
+
+    # Completeness evaluation on sorted bars (never mutate original input file)
+    if confirm_latest_closed is False and valid_rows:
+        last_r = valid_rows[-1]
+        valid_rows[-1] = OHLCVRow(
+            timestamp=last_r.timestamp,
+            open=last_r.open,
+            high=last_r.high,
+            low=last_r.low,
+            close=last_r.close,
+            volume=last_r.volume,
+            is_closed=False,
+        )
+
+    explicit_incomplete = [r for r in valid_rows if r.is_closed is False]
+    if explicit_incomplete:
+        if exclude_incomplete:
+            valid_rows = [r for r in valid_rows if r.is_closed is not False]
+            quality.excluded_incomplete_count = len(explicit_incomplete)
+            quality.warnings.append(
+                f"Excluded {quality.excluded_incomplete_count} explicitly incomplete candle(s)."
+            )
+        else:
+            quality.latest_candle_status = "incomplete"
+            quality.errors.append(
+                "Explicitly incomplete candle(s) present and exclude_incomplete=False; "
+                "cannot generate confirmed signal."
+            )
+            quality.valid_bars = len(valid_rows)
+            return valid_rows, quality
+
+    if valid_rows:
+        latest = valid_rows[-1]
+        if latest.is_closed is True or confirm_latest_closed is True:
+            quality.latest_candle_status = (
+                "confirmed_after_exclusion"
+                if quality.excluded_incomplete_count > 0
+                else "confirmed"
+            )
+        elif exclude_unverified_latest:
+            valid_rows = valid_rows[:-1]
+            quality.excluded_unverified_count = 1
+            quality.latest_candle_status = "confirmed_after_exclusion"
+            quality.warnings.append("Excluded 1 unverified latest candle from calculations.")
+        else:
+            quality.latest_candle_status = "unverified"
+            quality.warnings.append(
+                "Latest candle completeness is unverified (no is_closed/confirmed field); "
+                "use --exclude-unverified-latest or --confirm-latest-closed."
+            )
+    else:
+        quality.latest_candle_status = "incomplete"
+
+    quality.total_excluded_candles = (
+        quality.excluded_incomplete_count + quality.excluded_unverified_count
+    )
+
+    if not valid_rows:
+        quality.errors.append(
+            f"Insufficient history: 0 valid bars remaining after excluding "
+            f"{quality.total_excluded_candles} incomplete/unverified candle(s)."
+        )
+        return [], quality
 
     quality.valid_bars = len(valid_rows)
     quality.start_timestamp = valid_rows[0].timestamp.isoformat()
@@ -603,7 +709,20 @@ def calc_bollinger(
     return {"upper": upper, "middle": mid, "lower": lower, "bandwidth": bandwidth}
 
 
+def _rsi_from_averages(avg_gain: float, avg_loss: float) -> float:
+    """Compute bounded [0, 100] RSI using neutral=50.0 when both averages are zero."""
+    if avg_gain <= 0.0 and avg_loss <= 0.0:
+        return 50.0
+    if avg_loss <= 0.0:
+        return 100.0
+    if avg_gain <= 0.0:
+        return 0.0
+    rs = avg_gain / avg_loss
+    return max(0.0, min(100.0, 100.0 - (100.0 / (1.0 + rs))))
+
+
 def calc_rsi(closes: list[float], period: int = 14) -> list[float | None]:
+    """Wilder's smoothed RSI with neutral=50.0 convention for unchanged prices."""
     n = len(closes)
     out: list[float | None] = [None] * n
     if n <= period or period < 1:
@@ -612,11 +731,11 @@ def calc_rsi(closes: list[float], period: int = 14) -> list[float | None]:
     losses = [max(closes[i - 1] - closes[i], 0.0) for i in range(1, n)]
     avg_gain = sum(gains[:period]) / period
     avg_loss = sum(losses[:period]) / period
-    out[period] = 100.0 if avg_loss == 0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+    out[period] = _rsi_from_averages(avg_gain, avg_loss)
     for i in range(period, len(gains)):
         avg_gain = (avg_gain * (period - 1) + gains[i]) / period
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-        out[i + 1] = 100.0 if avg_loss == 0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+        out[i + 1] = _rsi_from_averages(avg_gain, avg_loss)
     return out
 
 
@@ -1062,6 +1181,18 @@ def evaluate_strategies(
     return sorted(results, key=lambda r: (r["eligible"], r["score"]), reverse=True)
 
 
+def _valid_pos_number(val: Any) -> float | None:
+    if val is None or isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return f if math.isfinite(f) and f > 0 else None
+
+
+def _floor_to_step(qty: float, step: float, precision: int) -> float:
+    steps = math.floor((qty + 1e-12) / step)
+    return round(steps * step, precision)
+
+
 def generate_signal_and_risk(
     *,
     ind: dict[str, Any],
@@ -1220,32 +1351,116 @@ def generate_signal_and_risk(
 
     meta = dict(instrument_meta or {})
     ctx = dict(market_context or {})
-    raw_prec = meta.get("price_precision", ctx.get("price_precision", 6))
-    precision = int(raw_prec) if isinstance(raw_prec, int) and 0 <= raw_prec <= 8 else 6
-
     risk_warnings: list[str] = []
     missing_metadata: list[str] = []
+    invalid_metadata: list[str] = []
+
+    raw_prec = meta.get("price_precision", ctx.get("price_precision", 6))
+    if isinstance(raw_prec, int) and not isinstance(raw_prec, bool) and 0 <= raw_prec <= 8:
+        precision = raw_prec
+    else:
+        if "price_precision" in meta:
+            invalid_metadata.append("price_precision")
+            risk_warnings.append("Invalid price_precision metadata ignored; using default 6.")
+        precision = 6
+
+    raw_qprec = meta.get("quantity_precision")
+    if raw_qprec is None:
+        qty_precision = 6 if asset_class == "crypto" else 4
+    elif isinstance(raw_qprec, int) and not isinstance(raw_qprec, bool) and 0 <= raw_qprec <= 8:
+        qty_precision = raw_qprec
+    else:
+        invalid_metadata.append("quantity_precision")
+        risk_warnings.append("Invalid quantity_precision metadata; position sizing omitted.")
+        qty_precision = -1
+
+    qty_step: float | None = None
+    if "quantity_step" in meta and meta["quantity_step"] is not None:
+        qty_step = _valid_pos_number(meta["quantity_step"])
+        if qty_step is None:
+            invalid_metadata.append("quantity_step")
+            risk_warnings.append("Invalid quantity_step (must be > 0); broker quantity omitted.")
+
+    account_currency = str(meta.get("account_currency", "USD")).strip().upper() or "USD"
+    quote_currency = meta.get("quote_currency")
+    if isinstance(quote_currency, str):
+        quote_currency = quote_currency.strip().upper() or None
+    else:
+        quote_currency = None
+
     risk_amount: float | None = None
     pos_size: float | None = None
+    theoretical_pos_size: float | None = None
+    broker_order_qty: float | None = None
     pos_unit_label = "units"
     stop_pips: float | None = None
 
-    pip_size = meta.get("pip_size", ctx.get("pip_size"))
-    if asset_class == "forex" and isinstance(pip_size, (int, float)) and pip_size > 0:
-        stop_pips = round(risk_dist / float(pip_size), 2)
+    raw_pip_size = meta.get("pip_size", ctx.get("pip_size"))
+    pip_size = _valid_pos_number(raw_pip_size)
+    if "pip_size" in meta and meta["pip_size"] is not None and pip_size is None:
+        invalid_metadata.append("pip_size")
+        risk_warnings.append("Invalid pip_size (must be > 0).")
+    if asset_class == "forex" and pip_size is not None:
+        stop_pips = round(risk_dist / pip_size, 2)
 
-    if account_equity is not None and account_equity > 0 and 0 < risk_pct <= 5.0:
-        risk_amount = round(account_equity * (risk_pct / 100.0), 4)
+    valid_equity = _valid_pos_number(account_equity)
+    valid_risk = _valid_pos_number(risk_pct)
+    if (
+        valid_equity is not None
+        and valid_risk is not None
+        and valid_risk <= 5.0
+        and qty_precision >= 0
+    ):
+        risk_amount = round(valid_equity * (valid_risk / 100.0), 4)
+        fx_rate = _valid_pos_number(meta.get("quote_to_account_rate"))
+        if (
+            "quote_to_account_rate" in meta
+            and meta["quote_to_account_rate"] is not None
+            and fx_rate is None
+        ):
+            invalid_metadata.append("quote_to_account_rate")
+            risk_warnings.append("Invalid quote_to_account_rate (must be > 0).")
+
+        needs_fx_conv = (
+            quote_currency is not None
+            and quote_currency != account_currency
+            and asset_class != "forex"
+            and fx_rate is None
+        )
+        conv = fx_rate if fx_rate is not None else 1.0
+
         if asset_class == "crypto":
-            pos_size = round(risk_amount / risk_dist, 6)
-            pos_unit_label = "base_units"
+            if needs_fx_conv:
+                missing_metadata.append("quote_to_account_rate")
+                risk_warnings.append(
+                    f"Position size omitted: quote currency '{quote_currency}' != "
+                    f"account_currency '{account_currency}' without quote_to_account_rate."
+                )
+            else:
+                theoretical_pos_size = round(risk_amount / (risk_dist * conv), qty_precision)
+                pos_unit_label = "base_units"
         elif asset_class == "equity":
-            pos_size = round(risk_amount / risk_dist, 4)
-            pos_unit_label = "shares"
+            if needs_fx_conv:
+                missing_metadata.append("quote_to_account_rate")
+                risk_warnings.append(
+                    f"Position size omitted: quote currency '{quote_currency}' != "
+                    f"account_currency '{account_currency}' without quote_to_account_rate."
+                )
+            else:
+                theoretical_pos_size = round(risk_amount / (risk_dist * conv), qty_precision)
+                pos_unit_label = "shares"
         elif asset_class == "forex":
-            pip_val = meta.get("pip_value_per_lot", ctx.get("pip_value_per_lot"))
-            if isinstance(pip_val, (int, float)) and pip_val > 0 and stop_pips and stop_pips > 0:
-                pos_size = round(risk_amount / (stop_pips * float(pip_val)), 4)
+            raw_pv = meta.get("pip_value_per_lot", ctx.get("pip_value_per_lot"))
+            pip_val = _valid_pos_number(raw_pv)
+            if (
+                "pip_value_per_lot" in meta
+                and meta["pip_value_per_lot"] is not None
+                and pip_val is None
+            ):
+                invalid_metadata.append("pip_value_per_lot")
+                risk_warnings.append("Invalid pip_value_per_lot (must be > 0); sizing omitted.")
+            elif pip_val is not None and stop_pips is not None and stop_pips > 0:
+                theoretical_pos_size = round(risk_amount / (stop_pips * pip_val), qty_precision)
                 pos_unit_label = "lots"
             else:
                 missing_metadata.append("pip_value_per_lot")
@@ -1254,9 +1469,42 @@ def generate_signal_and_risk(
                     "not provided (never invented)."
                 )
         else:
-            mult = meta.get("contract_multiplier", meta.get("point_value"))
-            if isinstance(mult, (int, float)) and mult > 0:
-                pos_size = round(risk_amount / (risk_dist * float(mult)), 4)
+            raw_mult = meta.get("contract_multiplier", meta.get("point_value"))
+            mult = _valid_pos_number(raw_mult)
+            raw_ts = meta.get("tick_size")
+            raw_tv = meta.get("tick_value")
+            tick_size = _valid_pos_number(raw_ts)
+            tick_value = _valid_pos_number(raw_tv)
+            if (
+                (
+                    "contract_multiplier" in meta
+                    and meta["contract_multiplier"] is not None
+                    and mult is None
+                )
+                or ("point_value" in meta and meta["point_value"] is not None and mult is None)
+                or ("tick_size" in meta and meta["tick_size"] is not None and tick_size is None)
+                or ("tick_value" in meta and meta["tick_value"] is not None and tick_value is None)
+            ):
+                invalid_metadata.append("contract_or_tick_spec")
+                risk_warnings.append(
+                    f"Invalid contract_multiplier or tick_size/tick_value for "
+                    f"'{asset_class}'; sizing omitted."
+                )
+            elif mult is not None:
+                if needs_fx_conv:
+                    missing_metadata.append("quote_to_account_rate")
+                    risk_warnings.append(
+                        f"Position size omitted: quote currency '{quote_currency}' != "
+                        f"account_currency '{account_currency}' without quote_to_account_rate."
+                    )
+                else:
+                    theoretical_pos_size = round(
+                        risk_amount / (risk_dist * mult * conv), qty_precision
+                    )
+                    pos_unit_label = "contracts"
+            elif tick_size is not None and tick_value is not None:
+                risk_per_contract = (risk_dist / tick_size) * tick_value * conv
+                theoretical_pos_size = round(risk_amount / risk_per_contract, qty_precision)
                 pos_unit_label = "contracts"
             else:
                 missing_metadata.append("contract_multiplier")
@@ -1264,10 +1512,31 @@ def generate_signal_and_risk(
                     f"Position size omitted for '{asset_class}': contract_multiplier / point_value "
                     "metadata not provided (never invented)."
                 )
+
+        if theoretical_pos_size is not None:
+            if qty_step is not None:
+                broker_order_qty = _floor_to_step(theoretical_pos_size, qty_step, qty_precision)
+                pos_size = broker_order_qty if broker_order_qty > 0 else None
+                if pos_size is None:
+                    risk_warnings.append(
+                        "Theoretical position size is smaller than minimum quantity_step."
+                    )
+            else:
+                pos_size = theoretical_pos_size
+                risk_warnings.append(
+                    "quantity_step not provided: position_size_units reflects theoretical size, "
+                    "not a broker-rounded order quantity."
+                )
     else:
-        missing_metadata.extend(["account_equity", "risk_pct"])
+        if account_equity is not None and valid_equity is None:
+            invalid_metadata.append("account_equity")
+        if valid_risk is None or valid_risk > 5.0:
+            invalid_metadata.append("risk_pct")
+        if account_equity is None:
+            missing_metadata.append("account_equity")
         risk_warnings.append(
-            "Position size omitted: provide --equity (>0) and --risk-pct (0-5) to compute sizing."
+            "Position size omitted: provide valid --equity (>0) and "
+            "--risk-pct (0-5) to compute sizing."
         )
 
     signal = {
@@ -1293,14 +1562,18 @@ def generate_signal_and_risk(
     risk = {
         "risk_per_trade_pct": risk_pct,
         "account_equity": account_equity,
+        "account_currency": account_currency,
         "risk_amount": risk_amount,
         "stop_distance": round(risk_dist, precision),
         "stop_distance_pips": stop_pips,
         "stop_distance_pct": round(risk_dist / entry * 100.0, 4),
         "risk_reward_ratio": round(rr, 3),
+        "theoretical_position_size": theoretical_pos_size,
+        "broker_order_quantity": broker_order_qty,
         "position_size_units": pos_size,
         "position_size_unit_label": pos_unit_label,
         "missing_metadata": missing_metadata,
+        "invalid_metadata": invalid_metadata,
         "valid_stop_loss": valid_sl,
         "warnings": risk_warnings,
     }
@@ -1363,6 +1636,9 @@ def analyze_file(
     account_equity: float | None = None,
     risk_pct: float = 1.0,
     instrument_meta: dict[str, Any] | None = None,
+    confirm_latest_closed: bool | None = None,
+    exclude_unverified_latest: bool = False,
+    exclude_incomplete: bool = True,
 ) -> dict[str, Any]:
     """Run complete standalone quantitative analysis on an OHLCV CSV or JSON file."""
     suggestion = suggest_market_from_symbol(symbol)
@@ -1377,7 +1653,14 @@ def analyze_file(
         asset_norm = normalize_market_name(asset_class)
 
     market_ctx = get_market_context(asset_norm, symbol, instrument_meta)
-    bars, quality = load_and_validate_ohlcv(file_path, timeframe=timeframe, asset_class=asset_norm)
+    bars, quality = load_and_validate_ohlcv(
+        file_path,
+        timeframe=timeframe,
+        asset_class=asset_norm,
+        confirm_latest_closed=confirm_latest_closed,
+        exclude_unverified_latest=exclude_unverified_latest,
+        exclude_incomplete=exclude_incomplete,
+    )
     limitations = [
         (
             "Offline uploaded-dataset analysis only; live market quotes, news, "
@@ -1453,6 +1736,11 @@ def analyze_file(
         market_context=market_ctx,
         instrument_meta=instrument_meta,
     )
+    signal["candle_confirmation_status"] = (
+        "confirmed_closed_candles"
+        if quality.latest_candle_status in {"confirmed", "confirmed_after_exclusion"}
+        else "unverified_latest_candle"
+    )
     all_warnings = list(dict.fromkeys([*quality.warnings, *risk["warnings"]]))
     payload = {
         "market_information": {
@@ -1499,7 +1787,7 @@ def _norm_bias(raw: Any) -> str:
 
 
 def compare_visual_and_quantitative(
-    visual: dict[str, Any],
+    visual: Any,
     quant: dict[str, Any],
 ) -> dict[str, Any]:
     """Compare independent visual (screenshot) and quantitative (CSV/JSON) analyses."""
@@ -1509,6 +1797,32 @@ def compare_visual_and_quantitative(
     q_ind = quant.get("indicators", {})
     q_struct = quant.get("market_structure", {})
     q_sig = quant.get("signal", {})
+
+    if not isinstance(visual, dict):
+        return {
+            "dimensions_compared": [
+                "trend_direction",
+                "market_structure",
+                "momentum",
+                "support_and_resistance",
+                "indicator_interpretation",
+                "strategy_direction",
+                "entry_areas",
+                "stop_loss_logic",
+                "risk_reward",
+            ],
+            "agreements": [],
+            "disagreements": [
+                "visual_observations: missing or invalid visual observations structure."
+            ],
+            "directional_conflict": False,
+            "insufficient_visual_evidence": True,
+            "recommended_decision": "NO_TRADE",
+            "comparison_summary": (
+                "Visual observations are missing or invalid; combined mode cannot "
+                "confirm a directional trade and defaults to NO_TRADE."
+            ),
+        }
 
     q_trend = _norm_bias(q_ind.get("market_regime") or q_struct.get("trend_structure"))
     v_trend = _norm_bias(visual.get("trend_direction"))
@@ -1536,9 +1850,13 @@ def compare_visual_and_quantitative(
         else:
             disagreements.append(f"momentum: visual={v_mom} vs quantitative={q_mom}")
 
-    q_dir = _norm_bias(q_sig.get("direction"))
-    v_dir = _norm_bias(visual.get("direction"))
+    q_dir_raw = str(q_sig.get("direction", "NO_TRADE")).upper()
+    v_dir_raw = str(visual.get("direction", "")).upper()
+    q_dir = _norm_bias(q_dir_raw)
+    v_dir = _norm_bias(v_dir_raw)
     directional_conflict = False
+    no_trade_from_either = q_dir_raw == "NO_TRADE" or v_dir_raw == "NO_TRADE"
+
     if v_dir in {"bullish", "bearish"} and q_dir in {"bullish", "bearish"} and v_dir != q_dir:
         directional_conflict = True
         disagreements.append(
@@ -1576,19 +1894,46 @@ def compare_visual_and_quantitative(
     if unreadable:
         disagreements.append("chart_readability: screenshot price/indicator labels unreadable")
 
-    if directional_conflict or len(disagreements) >= 2:
-        final_decision = "NO_TRADE"
-        reason = (
-            "Visual chart analysis and quantitative OHLCV analysis conflict; "
-            "defaulting to NO_TRADE rather than forcing agreement."
+    has_visual_evidence = any(
+        _norm_bias(visual.get(k)) != "unknown"
+        for k in ("direction", "trend_direction", "market_structure", "momentum")
+    )
+    insufficient_visual = unreadable or not has_visual_evidence
+    if not has_visual_evidence:
+        disagreements.append(
+            "visual_evidence: insufficient directional, structure, or momentum observations."
         )
+
+    if (
+        directional_conflict
+        or no_trade_from_either
+        or insufficient_visual
+        or len(disagreements) >= 2
+    ):
+        final_decision = "NO_TRADE"
+        if directional_conflict:
+            reason = (
+                "Visual chart analysis and quantitative OHLCV analysis conflict on direction; "
+                "defaulting to NO_TRADE and clearing actionable trade parameters."
+            )
+        elif no_trade_from_either:
+            reason = (
+                "At least one analysis returned NO_TRADE; combined mode does not override "
+                "NO_TRADE into an actionable signal."
+            )
+        elif insufficient_visual:
+            reason = (
+                "Insufficient or unreadable visual chart evidence in combined mode; "
+                "defaulting to NO_TRADE rather than assuming agreement."
+            )
+        else:
+            reason = (
+                "Visual chart analysis and quantitative OHLCV analysis conflict; "
+                "defaulting to NO_TRADE rather than forcing agreement."
+            )
     else:
         final_decision = str(q_sig.get("direction", "NO_TRADE"))
-        reason = (
-            "Visual and quantitative evidence are broadly aligned."
-            if agreements
-            else "Quantitative decision retained with visual context."
-        )
+        reason = "Visual and quantitative evidence are aligned."
 
     return {
         "dimensions_compared": [
@@ -1605,6 +1950,7 @@ def compare_visual_and_quantitative(
         "agreements": agreements,
         "disagreements": disagreements,
         "directional_conflict": directional_conflict,
+        "insufficient_visual_evidence": insufficient_visual,
         "recommended_decision": final_decision,
         "comparison_summary": reason,
     }
@@ -1622,11 +1968,14 @@ def format_unified_report(payload: dict[str, Any]) -> str:
     comp = payload.get("combined_comparison")
 
     support_reasons = list(sig.get("supporting_indicators", []))
+    if comp and comp.get("agreements"):
+        support_reasons.extend(comp["agreements"])
     against_reasons = list(payload.get("warnings", []))
     if comp and comp.get("disagreements"):
         against_reasons.extend(comp["disagreements"])
 
     final_decision = comp["recommended_decision"] if comp else sig["direction"]
+    audit = payload.get("quantitative_audit")
 
     lines = [
         (
@@ -1684,18 +2033,30 @@ def format_unified_report(payload: dict[str, Any]) -> str:
             f"    - **Visual context** [visually_estimated]: agreements={len(comp['agreements'])}, "
             f"disagreements={len(comp['disagreements'])}"
         )
+    if audit is not None:
+        orig_sig = audit.get("signal", {})
+        lines.append(
+            f"    - **Audit (rejected candidate parameters, not an approved trade)**: "
+            f"quant_direction=`{orig_sig.get('direction')}`, "
+            f"candidate_entry=`{orig_sig.get('entry_price')}`, "
+            f"candidate_sl=`{orig_sig.get('stop_loss')}`"
+        )
     return "\n".join(lines)
 
 
 def analyze_combined(
     file_path: Path,
-    visual_observations: dict[str, Any],
+    visual_observations: Any,
     *,
     symbol: str = "UNKNOWN",
     asset_class: str = "crypto",
     timeframe: str = "1h",
     account_equity: float | None = None,
     risk_pct: float = 1.0,
+    instrument_meta: dict[str, Any] | None = None,
+    confirm_latest_closed: bool | None = None,
+    exclude_unverified_latest: bool = False,
+    exclude_incomplete: bool = True,
 ) -> dict[str, Any]:
     """Run quantitative analysis and compare independently against visual screenshot notes."""
     quant = analyze_file(
@@ -1705,16 +2066,50 @@ def analyze_combined(
         timeframe=timeframe,
         account_equity=account_equity,
         risk_pct=risk_pct,
+        instrument_meta=instrument_meta,
+        confirm_latest_closed=confirm_latest_closed,
+        exclude_unverified_latest=exclude_unverified_latest,
+        exclude_incomplete=exclude_incomplete,
     )
     comp = compare_visual_and_quantitative(visual_observations, quant)
     quant["analysis_mode"] = select_analysis_mode(has_screenshot=True, has_ohlcv=True)
     quant["visual_observations"] = visual_observations
     quant["combined_comparison"] = comp
+
     if comp["recommended_decision"] == "NO_TRADE" and quant["signal"]["direction"] != "NO_TRADE":
+        quant["quantitative_audit"] = {
+            "proposal_status": "rejected_candidate_parameters",
+            "approved": False,
+            "signal": dict(quant["signal"]),
+            "risk_analysis": dict(quant["risk_analysis"]),
+        }
         quant["signal"] = {
-            **quant["signal"],
             "direction": "NO_TRADE",
+            "selected_strategy": quant["signal"].get("selected_strategy"),
+            "entry_price": None,
+            "stop_loss": None,
+            "take_profit_1": None,
+            "take_profit_2": None,
+            "take_profit_3": None,
+            "risk_reward_ratio": None,
+            "confidence_score": 0.0,
+            "invalidation_conditions": [],
+            "supporting_indicators": [],
             "explanation": comp["comparison_summary"],
+        }
+        quant["risk_analysis"] = {
+            **quant["risk_analysis"],
+            "risk_amount": None,
+            "stop_distance": None,
+            "stop_distance_pips": None,
+            "stop_distance_pct": None,
+            "risk_reward_ratio": None,
+            "position_size_units": None,
+            "warnings": list(
+                dict.fromkeys(
+                    [*quant["risk_analysis"].get("warnings", []), comp["comparison_summary"]]
+                )
+            ),
         }
     quant["readable_report"] = format_unified_report(quant)
     return quant
@@ -1765,6 +2160,39 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional verified contract/point multiplier.",
     )
     parser.add_argument(
+        "--account-currency",
+        default=None,
+        help="Optional account currency (e.g. USD, EUR).",
+    )
+    parser.add_argument(
+        "--tick-size", type=float, default=None, help="Optional verified contract tick size."
+    )
+    parser.add_argument(
+        "--tick-value", type=float, default=None, help="Optional verified contract tick value."
+    )
+    parser.add_argument(
+        "--quantity-precision",
+        type=int,
+        default=None,
+        help="Optional quantity decimal precision.",
+    )
+    parser.add_argument(
+        "--quantity-step",
+        type=float,
+        default=None,
+        help="Optional broker minimum quantity increment.",
+    )
+    parser.add_argument(
+        "--confirm-latest-closed",
+        action="store_true",
+        help="Explicitly confirm that the latest candle is closed/complete.",
+    )
+    parser.add_argument(
+        "--exclude-unverified-latest",
+        action="store_true",
+        help="Exclude the latest candle if completeness metadata is missing.",
+    )
+    parser.add_argument(
         "--format",
         default="json",
         choices=("json", "report"),
@@ -1781,7 +2209,18 @@ def main(argv: list[str] | None = None) -> int:
         inst_meta["pip_value_per_lot"] = args.pip_value
     if args.contract_multiplier is not None:
         inst_meta["contract_multiplier"] = args.contract_multiplier
+    if args.account_currency is not None:
+        inst_meta["account_currency"] = args.account_currency
+    if args.tick_size is not None:
+        inst_meta["tick_size"] = args.tick_size
+    if args.tick_value is not None:
+        inst_meta["tick_value"] = args.tick_value
+    if args.quantity_precision is not None:
+        inst_meta["quantity_precision"] = args.quantity_precision
+    if args.quantity_step is not None:
+        inst_meta["quantity_step"] = args.quantity_step
 
+    confirm_flag: bool | None = True if args.confirm_latest_closed else None
     if args.visual_json is not None:
         visual_obs = json.loads(args.visual_json.read_text(encoding="utf-8"))
         result = analyze_combined(
@@ -1792,6 +2231,9 @@ def main(argv: list[str] | None = None) -> int:
             timeframe=args.timeframe,
             account_equity=args.equity,
             risk_pct=args.risk_pct,
+            instrument_meta=inst_meta or None,
+            confirm_latest_closed=confirm_flag,
+            exclude_unverified_latest=args.exclude_unverified_latest,
         )
     else:
         result = analyze_file(
@@ -1802,6 +2244,8 @@ def main(argv: list[str] | None = None) -> int:
             account_equity=args.equity,
             risk_pct=args.risk_pct,
             instrument_meta=inst_meta or None,
+            confirm_latest_closed=confirm_flag,
+            exclude_unverified_latest=args.exclude_unverified_latest,
         )
         result["analysis_mode"] = select_analysis_mode(has_screenshot=False, has_ohlcv=True)
         result["readable_report"] = format_unified_report(result)
