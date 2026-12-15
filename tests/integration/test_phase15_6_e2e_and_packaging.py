@@ -103,11 +103,15 @@ def test_phase15_6_packaging_platforms_and_security(tmp_path: Path) -> None:
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = set(zf.namelist())
-        env_example = zf.read("trademind-ai/assets/.env.example").decode("utf-8")
 
+    env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     assert "TRADEMIND_EXECUTION__MODE=paper" in env_example
     assert "TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false" in env_example
-    assert all(not n.endswith("/.env") and not n.endswith(".pyc") for n in names)
+    assert "trademind-ai/assets/.env.example" not in names
+    assert all(
+        Path(n).name != ".env" and not Path(n).name.startswith(".env.") and not n.endswith(".pyc")
+        for n in names
+    )
 
     # 2. Verify all platform targets resolve cleanly & install works
     for plat in ("claude", "codex", "antigravity", "gemini-cli"):

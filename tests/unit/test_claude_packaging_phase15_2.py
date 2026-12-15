@@ -51,7 +51,8 @@ def test_package_skill_zip_structure_and_validation(tmp_path: Path) -> None:
     assert "trademind-ai/references/INSTALLATION.md" in names
     assert "trademind-ai/references/SKILL_INTEGRATION_GUIDE.md" in names
     assert "trademind-ai/references/SKILL_ARCHITECTURE_AND_INVOCATION.md" in names
-    assert "trademind-ai/assets/.env.example" in names
+    assert "trademind-ai/assets/.env.example" not in names
+    assert not any(Path(n).name == ".env" or Path(n).name.startswith(".env.") for n in names)
 
     knowledge_files = [
         n for n in names if n.startswith("trademind-ai/knowledge/") and n.endswith(".md")
@@ -91,9 +92,10 @@ def test_package_and_install_exclude_secrets_and_caches(tmp_path: Path) -> None:
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = set(zf.namelist())
     assert "trademind-ai/knowledge/01.md" in names
-    assert "trademind-ai/assets/.env.example" in names
+    assert "trademind-ai/assets/.env.example" not in names
     assert all("__pycache__" not in n and not n.endswith(".pyc") for n in names)
-    assert all(not n.endswith(".env") and ".env.local" not in n for n in names)
+    assert all(Path(n).name != ".env" and not Path(n).name.startswith(".env.") for n in names)
+    assert (fake_repo / ".env.example").is_file()
 
     install_dir = tmp_path / "installed"
     install_skill(fake_repo, install_dir)

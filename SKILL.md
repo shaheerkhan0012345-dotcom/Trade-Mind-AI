@@ -116,4 +116,3 @@ When a user asks for market analysis, a trade setup, or execution support:
 | `references/RESEARCH_AND_BACKTESTING.md` | Backtesting, walk-forward, optimization, and metrics guide |
 | `references/SANDBOX_INTEGRATION_GUIDE.md` | Sandbox broker setup and order-status verification |
 | `references/RECOVERY_AND_BACKUPS.md` | Atomic persistence, SHA-256 backup, and restart recovery |
-| `assets/.env.example` | Environment variable template for configuration and API keys |

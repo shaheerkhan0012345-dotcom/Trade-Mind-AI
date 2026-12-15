@@ -21,7 +21,6 @@ PORTABLE_EXTRA_FILES: tuple[tuple[str, str], ...] = (
     ("docs/RESEARCH_AND_BACKTESTING.md", "references/RESEARCH_AND_BACKTESTING.md"),
     ("docs/SANDBOX_INTEGRATION_GUIDE.md", "references/SANDBOX_INTEGRATION_GUIDE.md"),
     ("docs/RECOVERY_AND_BACKUPS.md", "references/RECOVERY_AND_BACKUPS.md"),
-    (".env.example", "assets/.env.example"),
 )
 _EXCLUDED_NAMES = frozenset(
     {
@@ -78,7 +77,7 @@ def _is_excluded_name(name: str) -> bool:
     """Return True if a file or directory name must never be packaged or installed."""
     if name in _EXCLUDED_NAMES:
         return True
-    if name.startswith(".env.") and name != ".env.example":
+    if name.startswith(".env."):
         return True
     return name.endswith(_EXCLUDED_SUFFIXES)
 
