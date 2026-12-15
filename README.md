@@ -1,150 +1,144 @@
-# TradeMind AI (`v0.1.0`)
+# TradeMind AI (`v0.4.0`)
 
-**Open-Source Conversational AI Trading Intelligence Skill & Python Engine**
+**Open-Source Conversational AI Trading Intelligence Skill & Python Quantitative Engine**
 
-TradeMind AI is a portable, three-layer AI trading intelligence skill backed by a Python quantitative analysis, backtesting, and paper/sandbox execution engine. It is **not** a website, dashboard, or GUI application—it works directly through AI assistants (Claude, Codex, Antigravity, Gemini CLI), MCP, and the CLI.
+TradeMind AI is a downloadable AI trading skill backed by a Python quantitative analysis, backtesting, and paper/sandbox execution engine. It is **not** a website, dashboard, or GUI application—it works directly through Claude and other Agent Skills-compatible AI assistants, or via the optional local CLI and MCP server.
 
 > [!WARNING]
-> TradeMind AI is an educational, research, and simulation framework. It is **not** financial advice and does **not** guarantee profitable signals.
-> Live trading is **disabled by default** (`TRADEMIND_EXECUTION__MODE=paper`, `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false`).
+> **Educational & Analytical Use Only**: TradeMind AI is **not** financial advice and does **not** guarantee profitable trades or predictive accuracy.  
+> **Execution Safety Default**: `TRADEMIND_EXECUTION__MODE=paper` and `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false` are enforced by default.
 
 ---
 
-## 1. What TradeMind AI Does & Main Capabilities
+## 1. Main Features
 
-- **Standalone Dual-Mode & Combined Claude Skill (`dist/trademind-ai-skill.zip`, `scripts/standalone_analyze.py`)**:
-  - Works in Claude without MCP, external servers, API keys, or local Python installation:
-    - **Screenshot Mode (Visual)**: Upload a chart screenshot for visual structure, S/R, indicator, and arithmetic R:R analysis.
-    - **Quantitative Mode (CSV/JSON)**: Upload OHLCV CSV/JSON (see `examples/sample_btcusdt_1h.csv`, `examples/sample_eurusd_1h.csv`) and Claude runs the stdlib-only `scripts/standalone_analyze.py` across all 5 markets.
-    - **Combined Mode**: Upload both a chart screenshot and OHLCV CSV/JSON for independent comparison and `NO_TRADE` conflict protection.
-- **25-Module Trading Knowledge Base (`knowledge/`, `rules/`)**: Researched Markdown modules covering market fundamentals, crypto, forex, equities/indices/commodities, price action, indicators, SMC, order flow, macro news, strategies, risk management, quantitative backtesting, and regulations.
-- **Multi-Market Intelligence Engine (`src/trademind/intelligence/`)**:
-  - Technical indicators (`IndicatorEngine`), causal market structure (`AdvancedMarketStructureAnalyzer`), liquidity & S/R (`LiquiditySRAnalyzer`), contextual price action & FVGs (`AdvancedPriceActionAnalyzer`), and multi-timeframe confluence (`MultiTimeframeConfluenceEngine`).
-  - Multi-feature `MarketRegimeDetector`, `ADVANCED_STRATEGY_REGISTRY`, and 14-stage `UnifiedIntelligencePipeline` emitting `BUY`, `SELL`, or `NO_TRADE` with `ExplainableDecisionBreakdown` and `ReproducibilitySnapshot`.
-- **Manual Approval & Execution Safety (`src/trademind/execution/`)**:
-  - `ApprovalWorkflowStore` (`PENDING_REVIEW` -> `APPROVED`/`REJECTED`/`CANCELLED` -> `ExecutionGate` -> `PaperTradingEngine` or configured sandbox adapter).
-  - Centralized secret redaction (`src/trademind/core/security.py`), atomic JSON persistence & SHA-256 `BackupManager` (`src/trademind/core/persistence.py`), and `RetryPolicy`/`RateLimiter`/`ProviderCircuitBreaker` (`src/trademind/core/resilience.py`).
-- **Backtesting & Research (`src/trademind/execution/backtest/`)**:
-  - Causal `HistoricalBacktestRunner` (market/limit/stop/stop-limit fills, fees, slippage, financing, conservative SL-first ordering), `PerformanceAnalyticsEngine`, `WalkForwardValidator`, `StrategyResearchEngine` (grid/random search, Monte Carlo resampling), and `UnifiedResearchWorkflow` with `QualificationPolicy` (never auto-promotes strategies).
+- **25-Module Trading Knowledge Base (`knowledge/`, `rules/`)**: Structured Markdown references covering market fundamentals, crypto, forex, equities/indices/commodities, candlestick & price-action analysis, technical indicators, market structure, macro news, strategy selection, risk management, quantitative backtesting, and regulations.
+- **Screenshot Chart Analysis (Visual Mode)**: Multimodal analysis of uploaded chart screenshots using `SKILL.md`, `knowledge/`, and `rules/`—identifying visible market structure, support/resistance, plotted indicators, and arithmetic risk/reward while tagging values as `[visually_estimated]`.
+- **Quantitative CSV/JSON Analysis (Standalone Mode)**: Zero-dependency Python 3.11+ standard-library analyzer ([scripts/standalone_analyze.py](scripts/standalone_analyze.py)) that validates OHLCV data, checks candle completeness, computes SMA, EMA, RSI, MACD, ATR, ADX, and Bollinger Bands, evaluates 6 strategy families, and outputs structured JSON plus a 15-section report.
+- **Combined Analysis**: Independently compares chart screenshots against uploaded OHLCV datasets across 9 dimensions without forcing agreement—defaulting to `NO_TRADE` and clearing actionable trade parameters when conflicts or insufficient visual evidence occur.
+- **Optional Full Python & MCP Runtime (`src/trademind/`)**: Multi-market data/news/calendar adapters, causal historical backtesting, walk-forward validation, paper trading, manual proposal approval (`PENDING_REVIEW` → `APPROVED`), and sandbox broker adapters.
 
 ---
 
-## 2. Supported Markets & Actual Limitations
+## 2. Supported Five Markets
 
-| Market | Supported Timeframes (`MARKET_PROFILES`) | Notes & Limitations |
-| :--- | :--- | :--- |
-| **Crypto** | `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `1w` | 24/7 continuous; CoinGecko `/ohlc` omits volume (`0.0`). |
-| **Forex** | `1h`, `4h`, `1d`, `1w` | Weekend gaps expected; decentralized tick volume unreliable by default. |
-| **Equities (`equity`)** | `1h`, `4h`, `1d`, `1w` | Exchange sessions; verify corporate-action adjustments externally. |
-| **Indices (`index`)** | `1h`, `4h`, `1d`, `1w` | Flagged `directly_tradable=False` (cash index reference series); volume unreliable. |
-| **Commodities (`commodity`)** | `1d`, `1w` | Spot vs. futures contract multipliers must be configured via `InstrumentConstraints`. |
+| Market | Canonical Key | Session & Volume Notes | Sizing Rules in Standalone Mode |
+| :--- | :--- | :--- | :--- |
+| **Cryptocurrency** | `crypto` | 24/7 continuous; exchange-specific candles | Base units (`risk_amount / stop_distance`) when equity & risk % are provided |
+| **Forex** | `forex` | Sun 22:00 – Fri 22:00 UTC; weekend gaps expected; tick volume unreliable | Computes `stop_distance_pips`; lots computed **only** when `pip_value_per_lot` is supplied |
+| **Stocks / Equities** | `equity` | Exchange hours; overnight/holiday gaps expected; verify corporate actions | Shares (`risk_amount / stop_distance`) when equity & risk % are provided |
+| **Indices** | `index` | Cash index vs. CFD/ETF/futures distinction; cash volume unreliable | Contracts computed **only** when `contract_multiplier` / `tick_value` is supplied |
+| **Commodities** | `commodity` | Spot vs. futures vs. CFD distinction; daily maintenance & expiry/rollover risk | Contracts computed **only** when `contract_multiplier` / `tick_value` is supplied |
 
----
-
-## 3. System Architecture
-
-| Layer | Location | Responsibility |
-| :--- | :--- | :--- |
-| **Layer 1: Knowledge Skill** | `SKILL.md`, `knowledge/`, `rules/` | Portable Agent Skills instructions, 25 knowledge modules, and rulebooks |
-| **Layer 2: Intelligence Engine** | `src/trademind/intelligence/` | Data normalization, news/calendar, indicators, structure/liquidity/PA/MTF, strategies, signals, `SkillEngineInterface` (`17` tools) |
-| **Layer 3: Execution & Research** | `src/trademind/execution/` | Paper trading, manual approval, `ExecutionGate`, sandbox adapters, monitoring, backtesting, walk-forward, research |
-| **Tool & CLI Interface** | `src/trademind/mcp/`, `src/trademind/cli.py` | `TradeMindToolInterface` (`28` tools), `MCPServer`/`FastMCP` (`trademind.mcp.server`), CLI (`python -m trademind`) |
+See [Supported Markets](docs/SUPPORTED_MARKETS.md) for full details.
 
 ---
 
-## 4. Installation & Python Environment Setup (Windows PowerShell)
+## 3. Analysis Modes & Decision Logic
+
+### Screenshot Analysis
+Upload a chart screenshot (PNG/JPG/WebP). TradeMind inspects visible market structure, support/resistance, and plotted indicators, estimates entry/stop/target areas, and discloses unreadable labels or missing indicators. Visual estimates are never presented as exact quantitative calculations.
+
+### Quantitative CSV/JSON Analysis
+Upload an OHLCV `.csv` or `.json` dataset (sample datasets are in [examples/sample_btcusdt_1h.csv](examples/sample_btcusdt_1h.csv) and [examples/sample_eurusd_1h.csv](examples/sample_eurusd_1h.csv)). TradeMind validates prices, volume, duplicates, and candle completeness, calculates indicators, evaluates 6 strategies (`trend_following`, `pullback_trading`, `range_trading`, `volatility_breakout`, `momentum_continuation`, `mean_reversion`), and produces JSON + a 15-section report.
+
+### Combined Analysis
+Upload both a chart screenshot and an OHLCV CSV/JSON file. Both analyses run independently and are compared across trend, structure, momentum, S/R, indicators, strategy direction, entry, stop-loss, and R:R. If they disagree—or if visual evidence is missing/unreadable—the final decision becomes `NO_TRADE` with all actionable levels cleared (`Entry = None`, `Stop Loss = None`, `Targets = None`, `Position Size = None`), while preserving rejected candidate parameters separately for audit.
+
+### `BUY`, `SELL`, and `NO_TRADE`
+- **`BUY` / `SELL`**: Emitted only when data validation passes, an eligible strategy confirms with `R:R >= 1.5`, and (in Combined mode) visual and quantitative directions do not conflict.
+- **`NO_TRADE`**: A first-class outcome whenever data is invalid/corrupt, `< 30` bars are available, strategies conflict or fail conditions, `R:R < 1.5`, or visual and quantitative analyses conflict.
+
+### Risk Management
+- Mandatory stop-loss (`1.5 * ATR(14)` in standalone mode) and minimum `1.5` reward-to-risk ratio.
+- Distinguishes `theoretical_position_size` from `broker_order_quantity` (floored to `quantity_step` when supplied).
+- Never invents pip values, contract multipliers, tick values, currency conversion rates, or leverage.
+
+---
+
+## 4. Downloadable Skill & Runtime Requirements
+
+Clearly distinguish these three runtime layers:
+
+1. **A. Claude Skill ZIP Installation**:
+   - Uploading the Skill ZIP (`trademind-ai-skill.zip`) installs `SKILL.md`, `knowledge/`, `rules/`, `references/`, and bundles `scripts/standalone_analyze.py`.
+   - **Important**: Uploading the ZIP alone installs Skill instructions and files—it does **not** automatically enable Python execution unless Code Execution is enabled in your Claude environment.
+2. **B. Claude Code Execution (Offline Quantitative Mode)**:
+   - When **Code execution and file creation** is enabled in Claude.ai, Claude can execute the bundled standard-library-only `scripts/standalone_analyze.py` on user-uploaded CSV/JSON files without requiring MCP, cloud hosting, API keys, or a local Python installation.
+   - Standard Claude Web code-execution containers have **no outbound internet access by default**, so live market quotes, news, and macro calendars are not fetched in standalone Claude Web.
+3. **C. Optional Local Python / MCP Runtime**:
+   - Required only if you want live market-data fetching (Binance, CoinGecko, Finnhub, FMP, Alpha Vantage), live financial news/economic calendars, persistent local `data/` paper trading, historical backtesting, walk-forward validation, or sandbox broker adapters.
+
+---
+
+## 5. Installation Instructions
+
+### Option 1 — Downloadable Claude Skill (No Local Python Required)
+1. Download the Skill ZIP (`trademind-ai-skill.zip`) from the **GitHub Releases** page of this repository (or build it locally from source using `scripts/install_skill.py --package-zip dist/trademind-ai-skill.zip`).
+2. In **Claude.ai**, open **Settings → Capabilities** and enable **Code execution and file creation** (required for CSV/JSON script execution; screenshot analysis works without it).
+3. Open **Customize → Skills → Upload skill** and upload `trademind-ai-skill.zip`.
+4. See [Installation Guide](docs/INSTALLATION.md) and [User Guide](docs/USER_GUIDE.md) for step-by-step usage examples.
+
+### Option 2 — Local Python Runtime & MCP Server (Optional)
+Requires Python 3.11+:
 
 ```powershell
-# 1. Create and activate a Python 3.11+ virtual environment
+# 1. Create and activate a virtual environment
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 # 2. Install the Python runtime (add [mcp] for MCP server, [dev] for tests/lint)
 pip install -e ".[mcp,dev]"
 
-# 3. Run guided first-time setup (creates .env from .env.example, initializes data/)
-.\.venv\Scripts\python.exe scripts/setup_trademind.py
+# 3. Copy .env.example to .env and configure only the providers you need
+Copy-Item .env.example .env
+
+# 4. Verify provider health or run local CLI / MCP server
+.\.venv\Scripts\python.exe -m trademind doctor
+.\.venv\Scripts\python.exe -m trademind.mcp.server
 ```
 
----
-
-## 5. API Configuration
-
-Copy `.env.example` to `.env` (never commit `.env`) and set only the providers you intend to use:
-
-```env
-TRADEMIND_EXECUTION__MODE=paper
-TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false
-TRADEMIND_MARKET_DATA__PROVIDER=binance
-TRADEMIND_NEWS__PROVIDER=official_rss
-```
-
-Public Binance, CoinGecko, and official RSS adapters require no API key. Optional key-gated providers (Finnhub, Alpha Vantage, FMP, NewsAPI, MarketNewsAPI, FRED, Trading Economics, Alpaca Paper, Binance Spot Testnet) report `NOT_CONFIGURED` until keys are added to `.env`. See [API Setup](docs/API_SETUP.md) and [User Guide](docs/USER_GUIDE.md).
-
----
-
-## 6. MCP Setup & Portable Claude Skill Installation
-
-- **Portable Skill ZIP (Claude.ai)**:
-  ```powershell
-  .\.venv\Scripts\python.exe scripts/install_skill.py --package-zip dist/trademind-ai-skill.zip
-  .\.venv\Scripts\python.exe scripts/install_skill.py --validate-zip dist/trademind-ai-skill.zip
-  ```
-  Upload `dist/trademind-ai-skill.zip` in **Claude.ai -> Customize -> Skills -> Upload skill**. Uploading the ZIP alone installs Markdown knowledge/instructions only; live Python execution requires a connected MCP server or local Claude Code runtime.
-- **Claude Code / Codex / Antigravity / Gemini CLI**:
-  ```powershell
-  .\.venv\Scripts\python.exe scripts/install_skill.py --platform claude --scope project
-  ```
-- **MCP Server (`mcp>=2.0` `MCPServer` or `mcp<2` `FastMCP`)**:
-  ```powershell
-  .\.venv\Scripts\python.exe -m trademind.mcp.server
-  ```
-  See [Claude Skill Packaging](docs/CLAUDE_SKILL_PACKAGING.md), [Runtime & Tools](docs/RUNTIME_INSTALLATION_AND_TOOLS.md), and [MCP Tool Interface](docs/MCP_TOOL_INTERFACE.md).
-
----
-
-## 7. Paper Trading, Manual Approval, Backtesting & Sandbox Workflows
-
-- **Analyze & Paper Trade**:
-  ```powershell
-  .\.venv\Scripts\python.exe -m trademind doctor
-  .\.venv\Scripts\python.exe -m trademind analyze --symbol BTCUSDT --market crypto --timeframe 1h
-  .\.venv\Scripts\python.exe -m trademind paper --symbol BTCUSDT --market crypto --timeframe 1h --cycles 1
-  .\.venv\Scripts\python.exe -m trademind performance
-  ```
-- **Manual Signal Approval**: Valid `BUY`/`SELL` proposals enter `PENDING_REVIEW` in `ApprovalWorkflowStore` and require explicit approval matching the exact `signal_id` and `proposed_order` SHA-256 hash before `ExecutionGate` routes them to `PaperTradingEngine` or a sandbox adapter. `NO_TRADE` signals never enter the approval lifecycle. See [Approval Workflow](docs/APPROVAL_WORKFLOW_GUIDE.md).
-- **Backtesting & Research**: See [Research & Backtesting](docs/RESEARCH_AND_BACKTESTING.md).
-- **Sandbox Integration**: Configure `TRADEMIND_EXECUTION__SANDBOX_ENABLED=true` with paper/testnet credentials only. Production endpoints (such as `https://api.alpaca.markets` when `paper=True`) are rejected. See [Sandbox Integration Guide](docs/SANDBOX_INTEGRATION_GUIDE.md).
-
----
-
-## 8. Testing
+To build and validate the portable Skill ZIP locally:
 
 ```powershell
-.\.venv\Scripts\ruff.exe format --check src tests scripts
-.\.venv\Scripts\ruff.exe check .
-.\.venv\Scripts\mypy.exe src
-.\.venv\Scripts\pytest.exe -q
+.\.venv\Scripts\python.exe scripts/install_skill.py --package-zip dist/trademind-ai-skill.zip
+.\.venv\Scripts\python.exe scripts/install_skill.py --validate-zip dist/trademind-ai-skill.zip
 ```
 
-Live external provider and broker sandbox integration suites (`tests/integration/test_live_providers.py`, `tests/integration/test_phase17_6_sandbox_e2e.py`) are skipped unless `TRADEMIND_RUN_LIVE_TESTS=1` and valid test credentials are set.
+---
+
+## 6. Limitations
+
+- **No Live Data in Standalone Claude Web**: Outbound internet access is disabled by default in Claude's code-execution sandbox; upload OHLCV CSV/JSON exports for offline quantitative analysis.
+- **No Financial Advice or Profitability Guarantee**: Analytical scores measure multi-factor indicator alignment, not historical win probability or guaranteed returns.
+- **Verified Host Boundary**: All 245 automated local tests, `python -I` isolated ZIP execution, static checks, and secret scans pass locally; live Claude.ai UI upload and container execution must be verified in the target Claude host.
+- **External Provider Tests**: Live API and broker sandbox integration suites require `TRADEMIND_RUN_LIVE_TESTS=1` and valid test credentials.
+
+See [Limitations](docs/LIMITATIONS.md) for the complete list.
 
 ---
 
-## 9. Security, Recovery & Known Limitations
+## 7. Documentation
 
-- **Security**: Secrets are redacted via `src/trademind/core/security.py` across logs, exceptions, and tool error envelopes. Report vulnerabilities per [SECURITY.md](SECURITY.md).
-- **Backup & Recovery**: Use `BackupManager` per [Recovery & Backups](docs/RECOVERY_AND_BACKUPS.md).
-- **Known Limitations**:
-  - Key-gated external data/news/calendar providers and broker sandbox adapters are mock-tested unless `TRADEMIND_RUN_LIVE_TESTS=1` is run with valid credentials.
-  - Interactive Claude.ai UI upload and Claude Desktop host attachment have not been tested in a live Claude host.
-  - OHLCV liquidity/sweep/order-block detection and backtest spread/slippage are model estimates rather than live order-book depth.
-  - AlphaVantage and FMP `fetch_ohlcv` adapters currently implement `D1` daily bars only.
+### User Documentation
+- [Installation Guide](docs/INSTALLATION.md) — Claude Skill upload, platform paths, and local setup
+- [User Guide](docs/USER_GUIDE.md) — Screenshot, CSV/JSON, Combined, and `NO_TRADE` examples
+- [Dual-Mode Analysis](docs/DUAL_MODE_ANALYSIS.md) — Mode routing, provenance tags, and 15-section report
+- [Supported Markets](docs/SUPPORTED_MARKETS.md) — Crypto, Forex, Stocks, Indices, and Commodities rules
+- [Limitations](docs/LIMITATIONS.md) — Runtime, data, and risk boundaries
+- [Quickstart](docs/QUICKSTART.md) — Fast local CLI walkthrough
+
+### Developer & Runtime Documentation
+- [Architecture](docs/ARCHITECTURE.md) | [Skill Architecture & Invocation](docs/SKILL_ARCHITECTURE_AND_INVOCATION.md) | [Claude Skill Packaging](docs/CLAUDE_SKILL_PACKAGING.md)
+- [Runtime Installation & Tools](docs/RUNTIME_INSTALLATION_AND_TOOLS.md) | [MCP Tool Interface](docs/MCP_TOOL_INTERFACE.md) | [API Setup](docs/API_SETUP.md)
+- [Trading Knowledge Guide](docs/TRADING_KNOWLEDGE_GUIDE.md) | [Risk Management](docs/RISK_MANAGEMENT.md) | [Signal Format](docs/SIGNAL_FORMAT.md)
+- [Paper Trading Guide](docs/PAPER_TRADING_GUIDE.md) | [Approval Workflow](docs/APPROVAL_WORKFLOW_GUIDE.md) | [Sandbox Integration](docs/SANDBOX_INTEGRATION_GUIDE.md)
+- [Research & Backtesting](docs/RESEARCH_AND_BACKTESTING.md) | [Recovery & Backups](docs/RECOVERY_AND_BACKUPS.md)
 
 ---
 
-## Documentation & Governance
+## 8. Source Repository, Security & Governance
 
-- **Guides**: [User Guide](docs/USER_GUIDE.md) | [Quickstart](docs/QUICKSTART.md) | [Installation](docs/INSTALLATION.md) | [Dual-Mode Analysis](docs/DUAL_MODE_ANALYSIS.md) | [Supported Markets](docs/SUPPORTED_MARKETS.md) | [Limitations](docs/LIMITATIONS.md) | [Runtime & Tools](docs/RUNTIME_INSTALLATION_AND_TOOLS.md) | [Architecture](docs/ARCHITECTURE.md)
-- **Trading & Risk**: [Trading Knowledge Guide](docs/TRADING_KNOWLEDGE_GUIDE.md) | [Risk Management](docs/RISK_MANAGEMENT.md) | [Signal Format](docs/SIGNAL_FORMAT.md) | [Paper Trading Guide](docs/PAPER_TRADING_GUIDE.md) | [Research & Backtesting](docs/RESEARCH_AND_BACKTESTING.md)
-- **Project**: [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md) | [MIT License](LICENSE)
+- **Source Repository**: [https://github.com/shaheerkhan0012345-dotcom/Trade-Mind-AI](https://github.com/shaheerkhan0012345-dotcom/Trade-Mind-AI)
+- **Security**: Never commit `.env` or credentials; run `python scripts/secret_scan.py --root .` before publishing. See [SECURITY.md](SECURITY.md).
+- **Contributing & License**: [CONTRIBUTING.md](CONTRIBUTING.md) | [CHANGELOG.md](CHANGELOG.md) | [MIT License](LICENSE)
