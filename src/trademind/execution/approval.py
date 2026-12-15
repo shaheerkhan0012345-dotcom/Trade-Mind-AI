@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -96,6 +98,8 @@ class ProposedOrderParams(BaseModel):
 class SignalReviewProposal(BaseModel):
     """Persisted trade proposal awaiting explicit user approval."""
 
+    proposal_id: str = ""
+    proposal_version: int = 1
     signal_id: str
     market: AssetClass
     instrument: str
@@ -127,8 +131,38 @@ class SignalReviewProposal(BaseModel):
     failure_reason: str | None = None
 
 
+class ApprovalAuditEntry(BaseModel):
+    """Immutable audit log entry for every approval-lifecycle state transition."""
+
+    approval_id: str = Field(default_factory=lambda: f"AUD-{uuid.uuid4().hex[:10]}")
+    signal_id: str
+    user_action: str
+    timestamp: datetime
+    approved_proposal_version: str
+    execution_mode: str
+    previous_state: ReviewLifecycleState | None = None
+    new_state: ReviewLifecycleState
+    reason: str | None = None
+    execution_request_id: str | None = None
+
+
+class RestartRecoveryReport(BaseModel):
+    """Summary of state recovered and reconciled after application restart."""
+
+    recovered_at: datetime
+    pending_signals: list[SignalReviewProposal] = Field(default_factory=list)
+    approved_unexecuted: list[SignalReviewProposal] = Field(default_factory=list)
+    uncertain_execution_requests: list[SignalReviewProposal] = Field(default_factory=list)
+    expired_during_recovery: list[str] = Field(default_factory=list)
+    reconciled_executed: list[str] = Field(default_factory=list)
+    reconciled_failed: list[str] = Field(default_factory=list)
+    completed_or_rejected_count: int = 0
+
+
 class _ApprovalStoreSnapshot(BaseModel):
+    schema_version: int = 1
     proposals: dict[str, SignalReviewProposal] = Field(default_factory=dict)
+    audit_log: list[ApprovalAuditEntry] = Field(default_factory=list)
 
 
 def compute_order_params_hash(params: ProposedOrderParams) -> str:
@@ -137,12 +171,19 @@ def compute_order_params_hash(params: ProposedOrderParams) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
+def is_valid_transition(source: ReviewLifecycleState, target: ReviewLifecycleState) -> bool:
+    """Return True if transitioning from source to target is permitted."""
+    return target in _VALID_TRANSITIONS.get(source, set())
+
+
 class ApprovalWorkflowStore:
-    """Atomic JSON-backed store for manual signal review & approval lifecycle."""
+    """Atomic, thread-safe JSON-backed store for manual signal review & approval lifecycle."""
 
     def __init__(self, path: str | Path = "data/signal_approvals.json") -> None:
         self._path = Path(path)
+        self._lock = threading.RLock()
         self._proposals: dict[str, SignalReviewProposal] = {}
+        self._audit_log: list[ApprovalAuditEntry] = []
         if self._path.is_file() or self._path.with_suffix(f"{self._path.suffix}.bak").is_file():
             self._load()
 
@@ -157,6 +198,7 @@ class ApprovalWorkflowStore:
                     candidate.read_text(encoding="utf-8")
                 )
                 self._proposals = snap.proposals
+                self._audit_log = snap.audit_log
                 return
             except (ValidationError, ValueError) as exc:
                 last_err = exc
@@ -165,19 +207,58 @@ class ApprovalWorkflowStore:
         ) from last_err
 
     def save(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        snap = _ApprovalStoreSnapshot(proposals=self._proposals)
-        if self._path.exists():
-            bak = self._path.with_suffix(f"{self._path.suffix}.bak")
-            bak.write_text(self._path.read_text(encoding="utf-8"), encoding="utf-8")
-        tmp = self._path.with_suffix(f"{self._path.suffix}.tmp")
-        tmp.write_text(snap.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp, self._path)
+        with self._lock:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            snap = _ApprovalStoreSnapshot(proposals=self._proposals, audit_log=self._audit_log)
+            if self._path.exists():
+                bak = self._path.with_suffix(f"{self._path.suffix}.bak")
+                bak.write_text(self._path.read_text(encoding="utf-8"), encoding="utf-8")
+            tmp = self._path.with_suffix(f"{self._path.suffix}.tmp")
+            tmp.write_text(snap.model_dump_json(indent=2), encoding="utf-8")
+            os.replace(tmp, self._path)
+
+    def transition_state(
+        self,
+        signal_id: str,
+        target: ReviewLifecycleState,
+        *,
+        reason: str | None = None,
+        now: datetime | None = None,
+    ) -> SignalReviewProposal:
+        """Validate and persist an explicit lifecycle transition."""
+        with self._lock:
+            prop = self._proposals.get(signal_id)
+            if prop is None:
+                raise OrderValidationError(
+                    "Signal proposal not found.", context={"signal_id": signal_id}
+                )
+            ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
+            updates: dict[str, Any] = {"decision_at": ref_now}
+            if reason is not None:
+                updates["decision_note"] = reason
+            updated = self._transition(prop, target, **updates)
+            self.save()
+            return updated
+
+    def _audit_jsonl_path(self) -> Path:
+        return self._path.with_suffix(".audit.jsonl")
+
+    def _append_audit(self, entry: ApprovalAuditEntry) -> None:
+        self._audit_log.append(entry)
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with self._audit_jsonl_path().open("a", encoding="utf-8") as fh:
+                fh.write(entry.model_dump_json() + "\n")
+        except OSError:
+            pass
 
     def _transition(
         self,
         proposal: SignalReviewProposal,
         target: ReviewLifecycleState,
+        *,
+        user_action: str | None = None,
+        execution_request_id: str | None = None,
         **updates: Any,
     ) -> SignalReviewProposal:
         allowed = _VALID_TRANSITIONS.get(proposal.state, set())
@@ -186,8 +267,23 @@ class ApprovalWorkflowStore:
                 f"Invalid signal review transition: {proposal.state.value} -> {target.value}.",
                 context={"signal_id": proposal.signal_id},
             )
+        prev_state = proposal.state
         updated = proposal.model_copy(update={"state": target, **updates})
         self._proposals[proposal.signal_id] = updated
+        ts = updated.decision_at or datetime.now(tz=UTC)
+        self._append_audit(
+            ApprovalAuditEntry(
+                signal_id=updated.signal_id,
+                user_action=user_action or f"TRANSITION_{target.value}",
+                timestamp=ts,
+                approved_proposal_version=updated.order_params_hash,
+                execution_mode=updated.requested_mode,
+                previous_state=prev_state,
+                new_state=target,
+                reason=updated.failure_reason or updated.decision_note,
+                execution_request_id=execution_request_id,
+            )
+        )
         return updated
 
     def create_proposal(
@@ -219,10 +315,32 @@ class ApprovalWorkflowStore:
                 "Signal is missing required entry, stop-loss, take-profit, or size.",
                 context={"signal_id": signal.signal_id},
             )
-        if signal.signal_id in self._proposals:
-            raise OrderValidationError(
-                "Duplicate proposal for signal_id.", context={"signal_id": signal.signal_id}
-            )
+        with self._lock:
+            if signal.signal_id in self._proposals:
+                raise OrderValidationError(
+                    "Duplicate proposal for signal_id.", context={"signal_id": signal.signal_id}
+                )
+            for existing in self._proposals.values():
+                if (
+                    existing.instrument == signal.asset
+                    and existing.timeframe == signal.timeframe
+                    and existing.direction == signal.direction
+                    and existing.signal_timestamp == signal.data_timestamp
+                    and existing.state
+                    in (
+                        ReviewLifecycleState.PENDING_REVIEW,
+                        ReviewLifecycleState.APPROVED,
+                        ReviewLifecycleState.EXECUTION_REQUESTED,
+                    )
+                ):
+                    raise OrderValidationError(
+                        "Duplicate active proposal for same instrument, timeframe, direction, "
+                        "and signal timestamp.",
+                        context={
+                            "existing_signal_id": existing.signal_id,
+                            "signal_id": signal.signal_id,
+                        },
+                    )
 
         ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
         notional = signal.entry_price * signal.position_size
@@ -243,6 +361,8 @@ class ApprovalWorkflowStore:
             max_estimated_loss=signal.risk_amount,
         )
         prop = SignalReviewProposal(
+            proposal_id=f"PROP-{signal.signal_id}",
+            proposal_version=1,
             signal_id=signal.signal_id,
             market=signal.market_type,
             instrument=signal.asset,
@@ -264,35 +384,171 @@ class ApprovalWorkflowStore:
             expires_at=signal.signal_expiry,
             state=ReviewLifecycleState.PENDING_REVIEW,
         )
-        self._proposals[prop.signal_id] = prop
-        self.save()
-        return prop
+        with self._lock:
+            self._proposals[prop.signal_id] = prop
+            self._append_audit(
+                ApprovalAuditEntry(
+                    signal_id=prop.signal_id,
+                    user_action="CREATE_PROPOSAL",
+                    timestamp=ref_now,
+                    approved_proposal_version=prop.order_params_hash,
+                    execution_mode=prop.requested_mode,
+                    previous_state=None,
+                    new_state=ReviewLifecycleState.PENDING_REVIEW,
+                    reason="Proposal created awaiting manual review.",
+                )
+            )
+            self.save()
+            return prop
 
-    def get(self, signal_id: str) -> SignalReviewProposal | None:
-        return self._proposals.get(signal_id)
+    def recover_on_restart(
+        self,
+        *,
+        paper_engine: PaperTradingEngine | None = None,
+        sandbox_coordinator: Any | None = None,
+        now: datetime | None = None,
+    ) -> RestartRecoveryReport:
+        """Expire stale items and reconcile EXECUTION_REQUESTED on restart."""
+        with self._lock:
+            ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
+            expired_ids: list[str] = []
+            reconciled_exec: list[str] = []
+            reconciled_fail: list[str] = []
+            changed = False
 
-    def list_pending(self, *, now: datetime | None = None) -> list[SignalReviewProposal]:
-        ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
-        pending: list[SignalReviewProposal] = []
-        changed = False
-        for sid, prop in list(self._proposals.items()):
-            if prop.state == ReviewLifecycleState.PENDING_REVIEW:
-                if ref_now > prop.expires_at:
+            for sid, prop in list(self._proposals.items()):
+                exp_utc = (
+                    prop.expires_at.astimezone(UTC)
+                    if prop.expires_at.tzinfo
+                    else prop.expires_at.replace(tzinfo=UTC)
+                )
+                if (
+                    prop.state
+                    in (ReviewLifecycleState.PENDING_REVIEW, ReviewLifecycleState.APPROVED)
+                    and ref_now > exp_utc
+                ):
                     self._transition(
                         prop,
                         ReviewLifecycleState.EXPIRED,
+                        user_action="EXPIRE_ON_RECOVERY",
                         decision_at=ref_now,
-                        failure_reason="Signal expired before user approval.",
+                        failure_reason="Proposal expired before execution (recovered on restart).",
                     )
+                    expired_ids.append(sid)
                     changed = True
-                else:
-                    pending.append(self._proposals[sid])
-        if changed:
-            self.save()
-        return pending
+                elif prop.state == ReviewLifecycleState.EXECUTION_REQUESTED and (
+                    paper_engine is not None or sandbox_coordinator is not None
+                ):
+                    confirmed_paper = (
+                        paper_engine is not None and sid in paper_engine._executed_signal_ids
+                    )
+                    confirmed_sbx = (
+                        sandbox_coordinator is not None
+                        and hasattr(sandbox_coordinator, "get_order")
+                        and sandbox_coordinator.get_order(sid) is not None
+                    )
+                    if confirmed_paper or confirmed_sbx:
+                        self._transition(
+                            prop,
+                            ReviewLifecycleState.EXECUTED,
+                            user_action="RECOVER_EXECUTED",
+                            decision_at=ref_now,
+                            decision_note=(
+                                "Reconciled on restart: order confirmed in execution store."
+                            ),
+                        )
+                        reconciled_exec.append(sid)
+                    else:
+                        self._transition(
+                            prop,
+                            ReviewLifecycleState.FAILED,
+                            user_action="RECOVER_UNCERTAIN_FAILED",
+                            decision_at=ref_now,
+                            failure_reason=(
+                                "Interrupted during execution; reconciled as unconfirmed "
+                                "on restart (never auto-resubmitted)."
+                            ),
+                        )
+                        reconciled_fail.append(sid)
+                    changed = True
+
+            if changed:
+                self.save()
+
+            pending = [
+                p
+                for p in self._proposals.values()
+                if p.state == ReviewLifecycleState.PENDING_REVIEW
+            ]
+            approved = [
+                p for p in self._proposals.values() if p.state == ReviewLifecycleState.APPROVED
+            ]
+            uncertain = [
+                p
+                for p in self._proposals.values()
+                if p.state == ReviewLifecycleState.EXECUTION_REQUESTED
+            ]
+            terminal_count = sum(
+                1
+                for p in self._proposals.values()
+                if p.state
+                in (
+                    ReviewLifecycleState.EXECUTED,
+                    ReviewLifecycleState.REJECTED,
+                    ReviewLifecycleState.CANCELLED,
+                    ReviewLifecycleState.FAILED,
+                    ReviewLifecycleState.INVALIDATED,
+                    ReviewLifecycleState.EXPIRED,
+                )
+            )
+            return RestartRecoveryReport(
+                recovered_at=ref_now,
+                pending_signals=pending,
+                approved_unexecuted=approved,
+                uncertain_execution_requests=uncertain,
+                expired_during_recovery=expired_ids,
+                reconciled_executed=reconciled_exec,
+                reconciled_failed=reconciled_fail,
+                completed_or_rejected_count=terminal_count,
+            )
+
+    def list_audit_log(self, signal_id: str | None = None) -> list[ApprovalAuditEntry]:
+        with self._lock:
+            entries = (
+                [e for e in self._audit_log if e.signal_id == signal_id]
+                if signal_id
+                else list(self._audit_log)
+            )
+            return list(reversed(entries))
+
+    def get(self, signal_id: str) -> SignalReviewProposal | None:
+        with self._lock:
+            return self._proposals.get(signal_id)
+
+    def list_pending(self, *, now: datetime | None = None) -> list[SignalReviewProposal]:
+        with self._lock:
+            ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
+            pending: list[SignalReviewProposal] = []
+            changed = False
+            for sid, prop in list(self._proposals.items()):
+                if prop.state == ReviewLifecycleState.PENDING_REVIEW:
+                    if ref_now > prop.expires_at:
+                        self._transition(
+                            prop,
+                            ReviewLifecycleState.EXPIRED,
+                            decision_at=ref_now,
+                            failure_reason="Signal expired before user approval.",
+                        )
+                        changed = True
+                    else:
+                        pending.append(self._proposals[sid])
+            if changed:
+                self.save()
+            return pending
 
     def list_history(self) -> list[SignalReviewProposal]:
-        return sorted(self._proposals.values(), key=lambda p: p.created_at, reverse=True)
+        with self._lock:
+            return sorted(self._proposals.values(), key=lambda p: p.created_at, reverse=True)
 
     def approve(
         self,
@@ -302,71 +558,96 @@ class ApprovalWorkflowStore:
         mode: str = "paper",
         now: datetime | None = None,
     ) -> SignalReviewProposal:
-        prop = self._proposals.get(signal_id)
-        if prop is None:
-            raise OrderValidationError(
-                "Signal proposal not found.", context={"signal_id": signal_id}
-            )
-        ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
-        if prop.state == ReviewLifecycleState.PENDING_REVIEW and ref_now > prop.expires_at:
-            self._transition(
+        with self._lock:
+            prop = self._proposals.get(signal_id)
+            if prop is None:
+                raise OrderValidationError(
+                    "Signal proposal not found.", context={"signal_id": signal_id}
+                )
+            ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
+            if prop.state == ReviewLifecycleState.PENDING_REVIEW and ref_now > prop.expires_at:
+                self._transition(
+                    prop,
+                    ReviewLifecycleState.EXPIRED,
+                    decision_at=ref_now,
+                    failure_reason="Signal expired before approval.",
+                )
+                self.save()
+                raise OrderValidationError("Signal has expired.", context={"signal_id": signal_id})
+            if compute_order_params_hash(prop.proposed_order) != prop.order_params_hash:
+                self._transition(
+                    prop,
+                    ReviewLifecycleState.INVALIDATED,
+                    user_action="INVALIDATE_TAMPERED",
+                    decision_at=ref_now,
+                    failure_reason="Proposal parameters changed after creation.",
+                )
+                self.save()
+                raise OrderValidationError(
+                    "Proposed order parameters were modified; approval blocked.",
+                    context={"signal_id": signal_id},
+                )
+            if expected_params_hash and expected_params_hash != prop.order_params_hash:
+                raise OrderValidationError(
+                    "Proposed order parameters were modified; fresh confirmation required.",
+                    context={"signal_id": signal_id},
+                )
+            updated = self._transition(
                 prop,
-                ReviewLifecycleState.EXPIRED,
+                ReviewLifecycleState.APPROVED,
+                user_action="APPROVE",
+                requested_mode=mode,
                 decision_at=ref_now,
-                failure_reason="Signal expired before approval.",
+                decision_note=f"Explicit user approval for {mode} execution.",
             )
             self.save()
-            raise OrderValidationError("Signal has expired.", context={"signal_id": signal_id})
-        if expected_params_hash and expected_params_hash != prop.order_params_hash:
-            raise OrderValidationError(
-                "Proposed order parameters were modified; fresh confirmation required.",
-                context={"signal_id": signal_id},
-            )
-        updated = self._transition(
-            prop,
-            ReviewLifecycleState.APPROVED,
-            requested_mode=mode,
-            decision_at=ref_now,
-            decision_note=f"Explicit user approval for {mode} execution.",
-        )
-        self.save()
-        return updated
+            return updated
 
     def reject(
         self, signal_id: str, *, reason: str = "Rejected by user.", now: datetime | None = None
     ) -> SignalReviewProposal:
-        prop = self._proposals.get(signal_id)
-        if prop is None:
-            raise OrderValidationError(
-                "Signal proposal not found.", context={"signal_id": signal_id}
+        with self._lock:
+            prop = self._proposals.get(signal_id)
+            if prop is None:
+                raise OrderValidationError(
+                    "Signal proposal not found.", context={"signal_id": signal_id}
+                )
+            ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
+            updated = self._transition(
+                prop,
+                ReviewLifecycleState.REJECTED,
+                user_action="REJECT",
+                decision_at=ref_now,
+                decision_note=reason,
             )
-        ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
-        updated = self._transition(
-            prop,
-            ReviewLifecycleState.REJECTED,
-            decision_at=ref_now,
-            decision_note=reason,
-        )
-        self.save()
-        return updated
+            self.save()
+            return updated
 
     def cancel(
         self, signal_id: str, *, reason: str = "Cancelled by user.", now: datetime | None = None
     ) -> SignalReviewProposal:
-        prop = self._proposals.get(signal_id)
-        if prop is None:
-            raise OrderValidationError(
-                "Signal proposal not found.", context={"signal_id": signal_id}
+        with self._lock:
+            prop = self._proposals.get(signal_id)
+            if prop is None:
+                raise OrderValidationError(
+                    "Signal proposal not found.", context={"signal_id": signal_id}
+                )
+            if prop.state == ReviewLifecycleState.EXECUTION_REQUESTED:
+                raise OrderValidationError(
+                    "Execution has already been requested; cancellation requires "
+                    "confirmed broker/order cancellation.",
+                    context={"signal_id": signal_id, "state": prop.state.value},
+                )
+            ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
+            updated = self._transition(
+                prop,
+                ReviewLifecycleState.CANCELLED,
+                user_action="CANCEL",
+                decision_at=ref_now,
+                decision_note=reason,
             )
-        ref_now = now.astimezone(UTC) if now else datetime.now(tz=UTC)
-        updated = self._transition(
-            prop,
-            ReviewLifecycleState.CANCELLED,
-            decision_at=ref_now,
-            decision_note=reason,
-        )
-        self.save()
-        return updated
+            self.save()
+            return updated
 
     def validate_pre_execution(
         self,
@@ -532,6 +813,38 @@ class ApprovalWorkflowStore:
         now: datetime | None = None,
     ) -> SignalReviewProposal:
         """Revalidate all safety checks immediately before execution and execute if valid."""
+        with self._lock:
+            return self._execute_approved_unlocked(
+                signal_id,
+                paper_engine=paper_engine,
+                current_price=current_price,
+                market_data_timestamp=market_data_timestamp,
+                data_is_fresh=data_is_fresh,
+                max_data_age_seconds=max_data_age_seconds,
+                atr_value=atr_value,
+                settings=settings,
+                live_executor=live_executor,
+                live_confirmation=live_confirmation,
+                risk_engine=risk_engine,
+                now=now,
+            )
+
+    def _execute_approved_unlocked(
+        self,
+        signal_id: str,
+        *,
+        paper_engine: PaperTradingEngine,
+        current_price: float,
+        market_data_timestamp: datetime | None = None,
+        data_is_fresh: bool = True,
+        max_data_age_seconds: float = 300.0,
+        atr_value: float | None = None,
+        settings: Settings | None = None,
+        live_executor: Any | None = None,
+        live_confirmation: bool = False,
+        risk_engine: RiskManagementEngine | None = None,
+        now: datetime | None = None,
+    ) -> SignalReviewProposal:
         cfg = settings or get_settings()
         p_rep = paper_engine.portfolio_report()
         portfolio = PortfolioState(
@@ -556,9 +869,12 @@ class ApprovalWorkflowStore:
         po = prop.proposed_order
 
         # Transition to EXECUTION_REQUESTED
+        exec_req_id = f"EXREQ-{prop.signal_id}-{prop.execution_attempts + 1}"
         prop = self._transition(
             prop,
             ReviewLifecycleState.EXECUTION_REQUESTED,
+            user_action="EXECUTION_REQUEST",
+            execution_request_id=exec_req_id,
             execution_attempts=prop.execution_attempts + 1,
         )
         self.save()
@@ -607,13 +923,21 @@ class ApprovalWorkflowStore:
                 reference_price=current_price,
             )
         except PaperTradingError as exc:
-            self._transition(prop, ReviewLifecycleState.FAILED, failure_reason=exc.message)
+            self._transition(
+                prop,
+                ReviewLifecycleState.FAILED,
+                user_action="EXECUTE_FAILED",
+                execution_request_id=exec_req_id,
+                failure_reason=exc.message,
+            )
             self.save()
             raise
 
         updated = self._transition(
             prop,
             ReviewLifecycleState.EXECUTED,
+            user_action="EXECUTE",
+            execution_request_id=exec_req_id,
             execution_result=res.model_dump(mode="json"),
         )
         self.save()

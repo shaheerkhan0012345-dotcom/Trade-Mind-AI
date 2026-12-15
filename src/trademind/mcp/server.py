@@ -1,15 +1,38 @@
-"""Optional FastMCP server exposing read-only TradeMind AI research tools."""
+"""Optional FastMCP server exposing validated, read/paper-only TradeMind AI tools."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from trademind.core.exceptions import ConfigurationError
+from trademind.core.logging import get_logger
 from trademind.intelligence.integrations import IntegrationManager
+from trademind.mcp.interface import TradeMindToolInterface
 from trademind.mcp.tools import TradeMindMCPTools
 
+logger = get_logger("trademind.mcp.server")
 
-def create_mcp_server(tools: TradeMindMCPTools | None = None) -> Any:
+
+def _build_default_interface(tools: TradeMindMCPTools | None = None) -> TradeMindToolInterface:
+    if tools is not None:
+        return TradeMindToolInterface(tools=tools)
+    mgr = IntegrationManager()
+    market = (
+        mgr.build_market_data_adapter() if mgr.settings.market_data.provider != "none" else None
+    )
+    news = mgr.build_news_adapter() if mgr.settings.news.provider != "none" else None
+    calendar = mgr.build_calendar_adapter() if mgr.settings.calendar.provider != "none" else None
+    return TradeMindToolInterface(
+        market_adapter=market,
+        news_adapter=news,
+        calendar_adapter=calendar,
+    )
+
+
+def create_mcp_server(
+    tools: TradeMindMCPTools | None = None,
+    interface: TradeMindToolInterface | None = None,
+) -> Any:
     """Create a FastMCP server instance if the optional `mcp` package is installed."""
     try:
         from mcp.server.fastmcp import FastMCP  # type: ignore[import-not-found]
@@ -18,37 +41,29 @@ def create_mcp_server(tools: TradeMindMCPTools | None = None) -> Any:
             "Optional 'mcp' package is not installed. Install with: pip install -e '.[mcp]'"
         ) from exc
 
-    if tools is None:
-        mgr = IntegrationManager()
-        market = (
-            mgr.build_market_data_adapter() if mgr.settings.market_data.provider != "none" else None
-        )
-        news = mgr.build_news_adapter() if mgr.settings.news.provider != "none" else None
-        calendar = (
-            mgr.build_calendar_adapter() if mgr.settings.calendar.provider != "none" else None
-        )
-        tools = TradeMindMCPTools(
-            market_adapter=market, news_adapter=news, calendar_adapter=calendar
-        )
-
+    iface = interface or _build_default_interface(tools=tools)
     mcp = FastMCP("TradeMindAI")
-    for fn in (
-        tools.get_market_price,
-        tools.get_historical_candles,
-        tools.get_market_overview,
-        tools.search_financial_news,
-        tools.get_economic_calendar,
-        tools.get_asset_information,
-        tools.calculate_indicators,
-        tools.analyze_market,
-        tools.evaluate_strategies_and_signal,
-        tools.get_paper_portfolio,
-        tools.get_performance_summary,
-    ):
-        mcp.add_tool(fn)
-
+    for tool_name in iface.EXPOSED_TOOLS:
+        mcp.add_tool(getattr(iface, tool_name))
     return mcp
 
 
+def run_mcp_server(
+    tools: TradeMindMCPTools | None = None,
+    interface: TradeMindToolInterface | None = None,
+) -> None:
+    """Run the FastMCP server with graceful startup and resource cleanup."""
+    iface = interface or _build_default_interface(tools=tools)
+    mcp = create_mcp_server(interface=iface)
+    logger.info("Starting TradeMindAI MCP server with %d tools.", len(iface.EXPOSED_TOOLS))
+    try:
+        mcp.run()
+    except KeyboardInterrupt:
+        logger.info("TradeMindAI MCP server interrupted; shutting down.")
+    finally:
+        iface.close()
+        logger.info("TradeMindAI MCP server shutdown complete.")
+
+
 if __name__ == "__main__":
-    create_mcp_server().run()
+    run_mcp_server()

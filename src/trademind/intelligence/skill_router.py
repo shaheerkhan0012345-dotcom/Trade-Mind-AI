@@ -28,10 +28,16 @@ class ConversationalIntent(StrEnum):
     SHOW_PAPER_POSITIONS = "show_paper_positions"
     EXPLAIN_TRADE_RISK = "explain_trade_risk"
     REVIEW_PENDING_SIGNALS = "review_pending_signals"
+    REVIEW_SIGNAL = "review_signal"
     APPROVE_SIGNAL = "approve_signal"
     REJECT_SIGNAL = "reject_signal"
     CANCEL_SIGNAL = "cancel_signal"
     VIEW_APPROVAL_HISTORY = "view_approval_history"
+    SHOW_SIGNAL_HISTORY = "show_signal_history"
+    SHOW_RECENT_APPROVALS = "show_recent_approvals"
+    SHOW_REJECTED_SIGNALS = "show_rejected_signals"
+    SHOW_EXPIRED_PROPOSALS = "show_expired_proposals"
+    SHOW_EXECUTION_HISTORY = "show_execution_history"
     SANDBOX_ACCOUNT = "sandbox_account"
     SANDBOX_POSITIONS = "sandbox_positions"
     SANDBOX_LAST_ORDER = "sandbox_last_order"
@@ -99,11 +105,85 @@ def parse_conversational_intent(query: str) -> ParsedSkillRequest:
 
     low = cleaned.lower()
 
-    # 0. Explicit signal approval / rejection / cancellation / review / history
+    # 0. Explicit signal review / approval / rejection / cancellation / history
+    m_review = re.search(
+        r"\breview\s+(?:signal\s+)?(SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\b",
+        cleaned,
+        flags=re.I,
+    )
+    if not m_review:
+        m_review = re.search(r"\breview\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
+    if m_review:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.REVIEW_SIGNAL,
+            target_signal_id=m_review.group(1),
+        )
+
+    m_why_rej = re.search(
+        r"\bwhy\s+(?:was|is)\s+(?:signal\s+)?(SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\s+rejected\b",
+        cleaned,
+        flags=re.I,
+    )
+    if m_why_rej:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.REVIEW_SIGNAL,
+            target_signal_id=m_why_rej.group(1),
+        )
+
+    if "last approved signal" in low:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.SHOW_RECENT_APPROVALS,
+        )
+
     if any(p in low for p in ("pending signal", "review signal", "signals pending")):
         return ParsedSkillRequest(
             raw_query=cleaned,
             intent=ConversationalIntent.REVIEW_PENDING_SIGNALS,
+        )
+
+    m_status_sig = re.search(
+        r"\bstatus\s+(?:of\s+)?(?:signal\s+)?(SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\b",
+        cleaned,
+        flags=re.I,
+    )
+    if m_status_sig:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.REVIEW_SIGNAL,
+            target_signal_id=m_status_sig.group(1),
+        )
+
+    if "recent approval" in low:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.SHOW_RECENT_APPROVALS,
+        )
+
+    if "rejected signal" in low:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.SHOW_REJECTED_SIGNALS,
+        )
+
+    if "expired proposal" in low or "expired signal" in low:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.SHOW_EXPIRED_PROPOSALS,
+        )
+
+    if "execution history" in low:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.SHOW_EXECUTION_HISTORY,
+        )
+
+    if "signal history" in low:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.SHOW_SIGNAL_HISTORY,
         )
 
     if "approval history" in low:
@@ -138,7 +218,13 @@ def parse_conversational_intent(query: str) -> ParsedSkillRequest:
             target_signal_id=m_ord.group(1) if m_ord else None,
         )
 
-    m_approve = re.search(r"\bapprove\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
+    m_approve = re.search(
+        r"\bapprove\s+(?:signal\s+)?(SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\b",
+        cleaned,
+        flags=re.I,
+    )
+    if not m_approve:
+        m_approve = re.search(r"\bapprove\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
     if m_approve:
         req_mode = (
             "sandbox" if "sandbox" in low else ("live" if re.search(r"\blive\b", low) else "paper")
@@ -151,7 +237,13 @@ def parse_conversational_intent(query: str) -> ParsedSkillRequest:
             requested_execution_mode=req_mode,
         )
 
-    m_reject = re.search(r"\breject\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
+    m_reject = re.search(
+        r"\breject\s+(?:signal\s+)?(SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\b",
+        cleaned,
+        flags=re.I,
+    )
+    if not m_reject:
+        m_reject = re.search(r"\breject\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
     if m_reject:
         return ParsedSkillRequest(
             raw_query=cleaned,
@@ -159,7 +251,13 @@ def parse_conversational_intent(query: str) -> ParsedSkillRequest:
             target_signal_id=m_reject.group(1),
         )
 
-    m_cancel = re.search(r"\bcancel\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
+    m_cancel = re.search(
+        r"\bcancel\s+(?:signal\s+)?(SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\b",
+        cleaned,
+        flags=re.I,
+    )
+    if not m_cancel:
+        m_cancel = re.search(r"\bcancel\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
     if m_cancel:
         return ParsedSkillRequest(
             raw_query=cleaned,
@@ -168,26 +266,51 @@ def parse_conversational_intent(query: str) -> ParsedSkillRequest:
         )
 
     # 1. Portfolio / positions
-    if any(p in low for p in ("paper position", "open position", "current position", "portfolio")):
+    if any(
+        p in low
+        for p in (
+            "paper position",
+            "paper-trading position",
+            "paper trading position",
+            "open position",
+            "current position",
+            "portfolio",
+        )
+    ):
         return ParsedSkillRequest(
             raw_query=cleaned,
             intent=ConversationalIntent.SHOW_PAPER_POSITIONS,
         )
 
-    # 2. Latest signal explanation (NO_TRADE or signal why)
-    if ("latest signal" in low or "no_trade" in low or "no trade" in low) and any(
-        w in low for w in ("why", "explain", "reason")
-    ):
+    m_explain_sig = re.search(r"\bexplain\s+signal\s+([A-Za-z0-9_-]+)\b", cleaned, flags=re.I)
+    if m_explain_sig:
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.EXPLAIN_LATEST_SIGNAL,
+            target_signal_id=m_explain_sig.group(1),
+        )
+    if (
+        "latest signal" in low
+        or "latest trading signal" in low
+        or "no_trade" in low
+        or "no trade" in low
+        or "signal" in low
+    ) and any(w in low for w in ("why", "explain", "reason")):
         return ParsedSkillRequest(
             raw_query=cleaned,
             intent=ConversationalIntent.EXPLAIN_LATEST_SIGNAL,
         )
 
     # 3. Trade risk explanation
-    if "risk" in low and any(w in low for w in ("proposed trade", "this trade", "explain")):
+    if "risk" in low and (
+        any(w in low for w in ("proposed trade", "this trade", "explain"))
+        or re.search(r"\b(?:SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\b", cleaned)
+    ):
+        m_risk_sig = re.search(r"\b(SIG-[A-Za-z0-9_-]+|[A-Za-z0-9_-]*-[A-Za-z0-9_-]+)\b", cleaned)
         return ParsedSkillRequest(
             raw_query=cleaned,
             intent=ConversationalIntent.EXPLAIN_TRADE_RISK,
+            target_signal_id=m_risk_sig.group(1) if m_risk_sig else None,
         )
 
     # 4. Compare instruments (e.g. "Compare BTC and ETH")
@@ -222,6 +345,26 @@ def parse_conversational_intent(query: str) -> ParsedSkillRequest:
 
     # 5. Market opportunity scan (e.g. "Find trading opportunities in forex")
     if any(w in low for w in ("opportunit", "scan", "setups in", "ideas in")):
+        mkt = _detect_market_category(low)
+        if mkt is not None:
+            return ParsedSkillRequest(
+                raw_query=cleaned,
+                intent=ConversationalIntent.SCAN_MARKET,
+                market_category=mkt,
+            )
+        return ParsedSkillRequest(
+            raw_query=cleaned,
+            intent=ConversationalIntent.CLARIFICATION_NEEDED,
+            needs_clarification=True,
+            clarification_question=(
+                "Which market or instruments would you like to scan for opportunities "
+                "(crypto, forex, stocks, indices, or commodities)?"
+            ),
+        )
+
+    if re.search(
+        r"\b(?:forex|fx|crypto|cryptocurrency|stock|equity|index|commodity)\s+market\b", low
+    ):
         mkt = _detect_market_category(low)
         if mkt is not None:
             return ParsedSkillRequest(

@@ -56,13 +56,18 @@ class OrderType(StrEnum):
 
 
 class OrderStatus(StrEnum):
+    CREATED = "created"
     PENDING = "pending"
     SUBMITTED = "submitted"
+    ACCEPTED = "accepted"
     FILLED = "filled"
     PARTIALLY_FILLED = "partially_filled"
+    CANCEL_REQUESTED = "cancel_requested"
     CANCELLED = "cancelled"
     REJECTED = "rejected"
     EXPIRED = "expired"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
 
 
 class EventImpact(StrEnum):

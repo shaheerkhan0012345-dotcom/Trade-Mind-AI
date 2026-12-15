@@ -2,16 +2,38 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from trademind.core.exceptions import KnowledgeSkillError
+
+
+def _discover_skill_root() -> Path:
+    """Resolve knowledge/rules root across repo checkouts and wheel installs."""
+    candidates: list[Path] = []
+    env_root = os.environ.get("TRADEMIND_SKILL_ROOT")
+    if env_root:
+        candidates.append(Path(env_root))
+    candidates.extend(
+        [
+            Path(__file__).resolve().parents[3],
+            Path.cwd(),
+            Path.home() / ".claude/skills/trademind-ai",
+            Path.home() / ".agents/skills/trademind-ai",
+            Path.home() / ".gemini/skills/trademind-ai",
+        ]
+    )
+    for cand in candidates:
+        if (cand / "knowledge").is_dir() and (cand / "rules").is_dir():
+            return cand
+    return Path(__file__).resolve().parents[3]
 
 
 class FileSystemKnowledgeRepository:
     """Discovers and loads Layer 1 Markdown knowledge modules and rules."""
 
     def __init__(self, repo_root: Path | None = None) -> None:
-        self._root = repo_root or Path(__file__).resolve().parents[3]
+        self._root = repo_root or _discover_skill_root()
         self._knowledge_dir = self._root / "knowledge"
         self._rules_dir = self._root / "rules"
 

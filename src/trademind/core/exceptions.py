@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from trademind.core.security import redact_secrets, redact_value
+
 
 class TradeMindError(Exception):
     """Base exception for all TradeMind AI errors."""
 
     def __init__(self, message: str, *, context: dict[str, Any] | None = None) -> None:
-        self.message = message
-        self.context: dict[str, Any] = context or {}
-        super().__init__(message)
+        safe_msg = redact_secrets(message)
+        self.message = safe_msg
+        self.context: dict[str, Any] = redact_value(context) if context else {}
+        super().__init__(safe_msg)
 
     def __str__(self) -> str:
         if not self.context:

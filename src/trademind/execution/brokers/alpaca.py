@@ -21,12 +21,13 @@ from trademind.execution.live.executor import BrokerCapabilities
 
 _ALPACA_STATUS_MAP: dict[str, OrderStatus] = {
     "new": OrderStatus.SUBMITTED,
-    "accepted": OrderStatus.SUBMITTED,
+    "accepted": OrderStatus.ACCEPTED,
     "pending_new": OrderStatus.PENDING,
+    "pending_cancel": OrderStatus.CANCEL_REQUESTED,
     "filled": OrderStatus.FILLED,
     "partially_filled": OrderStatus.PARTIALLY_FILLED,
     "canceled": OrderStatus.CANCELLED,
-    "expired": OrderStatus.CANCELLED,
+    "expired": OrderStatus.EXPIRED,
     "rejected": OrderStatus.REJECTED,
 }
 
@@ -239,8 +240,9 @@ class AlpacaBrokerAdapter:
             timestamp=datetime.now(tz=UTC),
         )
 
-    def get_order_status(self, order_id: str) -> OrderResult:
+    def get_order_status(self, order_id: str, *, symbol: str | None = None) -> OrderResult:
         """Verify order status via GET /v2/orders/{order_id}."""
+        _ = symbol
         data = self._request("GET", f"/v2/orders/{order_id}")
         return OrderResult(
             order_id=str(data["id"]),
@@ -254,8 +256,9 @@ class AlpacaBrokerAdapter:
             timestamp=datetime.now(tz=UTC),
         )
 
-    def cancel_order(self, order_id: str) -> OrderResult:
+    def cancel_order(self, order_id: str, *, symbol: str | None = None) -> OrderResult:
         """Cancel order via DELETE /v2/orders/{order_id}."""
+        _ = symbol
         if self.read_only:
             raise LiveExecutionUnauthorizedError(
                 "AlpacaBrokerAdapter is in read_only mode; order cancellation blocked."
@@ -280,3 +283,76 @@ class AlpacaBrokerAdapter:
             timestamp=datetime.now(tz=UTC),
             message="Order cancellation requested",
         )
+
+    def disconnect(self) -> None:
+        self.close()
+
+    def validate_auth(self) -> bool:
+        try:
+            acct = self.get_account()
+            return bool(acct.get("status"))
+        except BrokerAdapterError:
+            return False
+
+    def get_market_info(self, symbol: str) -> dict[str, Any]:
+        clean = symbol.strip().upper()
+        try:
+            resp = self._client.get(f"/v2/assets/{clean}")
+        except httpx.TimeoutException as exc:
+            raise BrokerAdapterError(f"Alpaca GET /v2/assets/{clean} timed out.") from exc
+        if resp.status_code >= 400:
+            raise BrokerAdapterError(
+                f"Alpaca GET /v2/assets/{clean} failed with HTTP {resp.status_code}.",
+                context={"symbol": clean},
+            )
+        return dict(resp.json())
+
+    def get_open_orders(self, *, symbol: str | None = None) -> list[OrderResult]:
+        return self.get_order_history(symbol=symbol, limit=100, status="open")
+
+    def get_order_history(
+        self, *, symbol: str | None = None, limit: int = 50, status: str = "all"
+    ) -> list[OrderResult]:
+        params: dict[str, Any] = {"status": status, "limit": min(max(1, limit), 500)}
+        if symbol:
+            params["symbols"] = symbol.strip().upper()
+        try:
+            resp = self._client.get("/v2/orders", params=params)
+        except httpx.TimeoutException as exc:
+            raise BrokerAdapterError("Alpaca GET /v2/orders timed out.") from exc
+        if resp.status_code >= 400:
+            raise BrokerAdapterError(f"Alpaca GET /v2/orders failed with HTTP {resp.status_code}.")
+        results: list[OrderResult] = []
+        for data in resp.json():
+            results.append(
+                OrderResult(
+                    order_id=str(data["id"]),
+                    client_order_id=str(data.get("client_order_id", "")),
+                    symbol=str(data["symbol"]),
+                    status=_ALPACA_STATUS_MAP.get(str(data["status"]).lower(), OrderStatus.PENDING),
+                    filled_quantity=float(data.get("filled_qty") or 0.0),
+                    average_fill_price=(
+                        float(data["filled_avg_price"]) if data.get("filled_avg_price") else None
+                    ),
+                    timestamp=datetime.now(tz=UTC),
+                )
+            )
+        return results
+
+    def get_fills(self, *, symbol: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        try:
+            resp = self._client.get(
+                "/v2/account/activities/FILL",
+                params={"page_size": min(max(1, limit), 100)},
+            )
+        except httpx.TimeoutException as exc:
+            raise BrokerAdapterError("Alpaca GET /v2/account/activities/FILL timed out.") from exc
+        if resp.status_code >= 400:
+            raise BrokerAdapterError(
+                f"Alpaca GET /v2/account/activities/FILL failed with HTTP {resp.status_code}."
+            )
+        rows = list(resp.json())
+        if symbol:
+            clean = symbol.strip().upper()
+            rows = [r for r in rows if str(r.get("symbol", "")).upper() == clean]
+        return rows

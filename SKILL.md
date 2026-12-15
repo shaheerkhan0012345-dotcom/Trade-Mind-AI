@@ -67,44 +67,53 @@ When a user asks for market analysis, a trade setup, or execution support:
      - **Risk, Execution, Quant & Compliance**: `17`–`19` (Risk, Money Management, Execution), `20`–`22` (Quant, Backtesting, Evaluation), `23`–`25` (Psychology, Portfolio Monitoring, Regulations).
    - Apply the rules in `rules/` for analysis structure, signal qualification,
      and risk sizing before proposing any trade idea.
-3. **Invoke Layer 2 Intelligence (When Available)**
-   - Route conversational requests through the Python engine instead of
-     duplicating calculations in prose:
+3. **Invoke Layer 2 Intelligence (When Runtime/MCP Is Available)**
+   - Never pretend Python or live market data is available if no CLI or MCP
+     server is connected. When connected, route requests through:
      - CLI: `python -m trademind skill --query "<user request>"` (or `analyze`,
        `doctor`, `news`, `paper`, `performance`).
-     - MCP (`TradeMindMCPTools`): `get_market_price`, `get_historical_candles`,
-       `get_market_overview`, `search_financial_news`, `get_economic_calendar`,
-       `get_asset_information`, `calculate_indicators`, `analyze_market`,
-       `evaluate_strategies_and_signal`, `get_paper_portfolio`,
-       `get_performance_summary`.
+     - `SkillEngineInterface` (`run_unified_analysis`, `compare_instruments`,
+       `run_strategy_research`, `compare_backtest_strategies`, `get_market_data`,
+       `generate_signal`, `explain_signal`, `get_paper_account`, `get_positions`,
+       `get_performance_report`) and `TradeMindMCPTools` (`get_market_price`,
+       `get_historical_candles`, `get_market_overview`, `search_financial_news`,
+       `get_economic_calendar`, `get_asset_information`, `calculate_indicators`,
+       `analyze_market`, `evaluate_strategies_and_signal`,
+       `get_paper_portfolio`, `get_performance_summary`).
+   - Verified market & timeframe coverage: `crypto` (`1m`–`1w`), `forex` (`1h`,
+     `4h`, `1d`, `1w`; tick volume unreliable), `equity` (`1h`, `4h`, `1d`,
+     `1w`), `index` (`1h`, `4h`, `1d`, `1w`; cash index non-tradable reference),
+     `commodity` (`1d`, `1w`).
    - If the instrument or timeframe is ambiguous, ask a concise clarification
      question—never guess an instrument or fabricate prices, indicators, or news.
-   - Structure trading-analysis responses into all 11 sections:
-     (1) Market & instrument, (2) Data timestamp & freshness, (3) Market
-     condition, (4) Relevant technical evidence, (5) News & event context,
-     (6) Strategy evaluations, (7) Signal (`BUY`, `SELL`, or `NO_TRADE`),
-     (8) Entry & invalidation, (9) Stop loss & targets, (10) Position sizing &
-     risk, (11) Reasons & limitations.
-4. **Enforce Risk Governance Before Layer 3 Execution**
+   - `NO_TRADE` is a valid first-class outcome whenever data is stale,
+     conflicts exist, or R:R/risk rules fail; never invent entry/stop/target
+     levels for `NO_TRADE`.
+4. **Enforce Risk Governance & Manual Approval Before Layer 3 Execution**
    - Every proposed signal must include entry, stop-loss, take-profit/targets,
      risk-reward ratio, position size, and invalidation criteria.
-   - Reject any setup that violates risk limits (e.g., missing stop-loss,
-     excessive account risk, or conflicting high-impact macro event rules).
-5. **Execute Only Within Authorized Mode**
-   - Route simulated orders through the Paper Trading engine by default.
-   - Live execution requires `TRADEMIND_EXECUTION__MODE=live`,
-     `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=true`, and explicit user confirmation.
+   - Present a `PENDING_REVIEW` proposal and wait for explicit user approval
+     referencing the exact signal ID before `ExecutionGate` routes to paper or
+     configured sandbox adapters (`TRADEMIND_EXECUTION__MODE=paper`,
+     `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false`).
+5. **Conversational Examples & Troubleshooting**
+   - Examples: `"Analyze BTCUSDT on 1h"`, `"Analyze EURUSD on 4h"`, `"Analyze AAPL on 1d"`,
+     `"Compare BTCUSDT and ETHUSDT"`, `"Explain why the latest signal is NO_TRADE"`,
+     `"Review/Approve/Reject SIG-123"`, `"Backtest trend_following on BTCUSDT 1h"`.
+   - Troubleshooting: run `python -m trademind doctor` to inspect provider
+     credentials/connectivity and `references/RECOVERY_AND_BACKUPS.md` for state recovery.
 
 ---
 
-## Repository Navigation
+## Package & Reference Navigation
 
 | Path | Purpose |
 | :--- | :--- |
 | `knowledge/README.md` | Index of the 25 trading knowledge modules |
 | `rules/README.md` | Analysis, signal-generation, and risk-management rules |
-| `docs/ARCHITECTURE.md` | Three-layer architecture, module responsibilities, and data flow |
-| `docs/INSTALLATION.md` | Platform-specific setup for Claude, Codex, Antigravity, Gemini CLI |
-| `DEVELOPMENT_ROADMAP.md` | Phased implementation roadmap |
-| `src/trademind/` | Python package for Layer 2 (Intelligence) and Layer 3 (Execution) |
-| `.env.example` | Environment variable template for configuration and API keys |
+| `references/INSTALLATION.md` | Platform-specific setup for Claude, Codex, Antigravity, Gemini CLI |
+| `references/CONVERSATIONAL_SIGNALS.md` | Signal generation, `NO_TRADE`, and explanation workflow |
+| `references/RESEARCH_AND_BACKTESTING.md` | Backtesting, walk-forward, optimization, and metrics guide |
+| `references/SANDBOX_INTEGRATION_GUIDE.md` | Sandbox broker setup and order-status verification |
+| `references/RECOVERY_AND_BACKUPS.md` | Atomic persistence, SHA-256 backup, and restart recovery |
+| `assets/.env.example` | Environment variable template for configuration and API keys |

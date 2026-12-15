@@ -12,28 +12,23 @@ from pathlib import Path
 from typing import Any
 
 from trademind.core.config import LoggingSettings
+from trademind.core.security import REDACTED, redact_secrets
 
 
 class SecretRedactionFilter(logging.Filter):
-    """Redacts known secret strings from log messages."""
+    """Redacts known secret strings and credential patterns from log messages."""
 
-    REDACTED = "***REDACTED***"
+    REDACTED = REDACTED
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         super().__init__()
         self._secrets = [s for s in secrets if s]
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if not self._secrets:
-            return True
         rendered = record.getMessage()
-        changed = False
-        for secret in self._secrets:
-            if secret in rendered:
-                rendered = rendered.replace(secret, self.REDACTED)
-                changed = True
-        if changed:
-            record.msg = rendered
+        sanitized = redact_secrets(rendered, extra_secrets=self._secrets)
+        if sanitized != rendered:
+            record.msg = sanitized
             record.args = ()
         return True
 

@@ -12,6 +12,7 @@ from trademind.core.models import (
     OrderStatus,
     Position,
 )
+from trademind.execution.brokers.base import BrokerUnsupportedOperationError
 from trademind.execution.live.executor import BrokerCapabilities
 
 
@@ -153,13 +154,16 @@ class CCXTBrokerAdapter:
             timestamp=datetime.now(tz=UTC),
         )
 
-    def cancel_order(self, order_id: str) -> OrderResult:
+    def cancel_order(self, order_id: str, *, symbol: str | None = None) -> OrderResult:
         if self.read_only:
             raise LiveExecutionUnauthorizedError(
                 "CCXTBrokerAdapter is in read_only mode; cancellation blocked."
             )
         try:
-            self._client.cancel_order(order_id)
+            if symbol:
+                self._client.cancel_order(order_id, symbol=symbol)
+            else:
+                self._client.cancel_order(order_id)
         except Exception as exc:
             raise BrokerAdapterError(
                 "CCXT cancel_order failed.", context={"order_id": order_id}
@@ -172,3 +176,69 @@ class CCXTBrokerAdapter:
             filled_quantity=0.0,
             timestamp=datetime.now(tz=UTC),
         )
+
+    def disconnect(self) -> None:
+        close_fn = getattr(self._client, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+    def validate_auth(self) -> bool:
+        try:
+            self.get_account_balance()
+            return True
+        except BrokerAdapterError:
+            return False
+
+    def get_market_info(self, symbol: str) -> dict[str, Any]:
+        market_fn = getattr(self._client, "market", None)
+        if not callable(market_fn):
+            raise BrokerUnsupportedOperationError(
+                "Configured CCXT client does not expose market(symbol) metadata."
+            )
+        return dict(market_fn(symbol))
+
+    def get_open_orders(self, *, symbol: str | None = None) -> list[OrderResult]:
+        fn = getattr(self._client, "fetch_open_orders", None)
+        if not callable(fn):
+            raise BrokerUnsupportedOperationError(
+                "Configured CCXT client does not expose fetch_open_orders."
+            )
+        rows = fn(symbol) if symbol else fn()
+        return [
+            OrderResult(
+                order_id=str(r["id"]),
+                client_order_id=str(r.get("clientOrderId", "")),
+                symbol=str(r.get("symbol", symbol or "")),
+                status=_CCXT_STATUS_MAP.get(str(r.get("status", "")).lower(), OrderStatus.PENDING),
+                filled_quantity=float(r.get("filled") or 0.0),
+                timestamp=datetime.now(tz=UTC),
+            )
+            for r in rows
+        ]
+
+    def get_order_history(self, *, symbol: str | None = None, limit: int = 50) -> list[OrderResult]:
+        fn = getattr(self._client, "fetch_orders", None)
+        if not callable(fn):
+            raise BrokerUnsupportedOperationError(
+                "Configured CCXT client does not expose fetch_orders."
+            )
+        rows = fn(symbol, limit=limit) if symbol else fn(limit=limit)
+        return [
+            OrderResult(
+                order_id=str(r["id"]),
+                client_order_id=str(r.get("clientOrderId", "")),
+                symbol=str(r.get("symbol", symbol or "")),
+                status=_CCXT_STATUS_MAP.get(str(r.get("status", "")).lower(), OrderStatus.PENDING),
+                filled_quantity=float(r.get("filled") or 0.0),
+                timestamp=datetime.now(tz=UTC),
+            )
+            for r in rows
+        ]
+
+    def get_fills(self, *, symbol: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        fn = getattr(self._client, "fetch_my_trades", None)
+        if not callable(fn):
+            raise BrokerUnsupportedOperationError(
+                "Configured CCXT client does not expose fetch_my_trades."
+            )
+        return list(fn(symbol, limit=limit) if symbol else fn(limit=limit))

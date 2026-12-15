@@ -36,9 +36,19 @@ python scripts/install_skill.py --platform codex --scope project
 # Install for all supported platforms at once (project scope)
 python scripts/install_skill.py --platform all --scope project
 
-# Package a ZIP archive for Claude.ai skill upload
+# Package and validate a ZIP archive for Claude.ai skill upload
 python scripts/install_skill.py --package-zip dist/trademind-ai-skill.zip
+python scripts/install_skill.py --validate-zip dist/trademind-ai-skill.zip
 ```
+
+Windows PowerShell example:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/install_skill.py --package-zip dist/trademind-ai-skill.zip
+.\.venv\Scripts\python.exe scripts/install_skill.py --validate-zip dist/trademind-ai-skill.zip
+```
+
+See [CLAUDE_SKILL_PACKAGING.md](CLAUDE_SKILL_PACKAGING.md) for full Claude.ai / Claude Code packaging, runtime MCP/CLI integration, and troubleshooting details.
 
 Use `--dry-run` to preview target paths without copying files.
 

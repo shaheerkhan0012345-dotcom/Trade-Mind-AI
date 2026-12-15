@@ -475,3 +475,50 @@ class MonitoringScheduler:
             self._save_state()
             self._runner.persist()
         return reports
+
+
+class OperationalHealthSummary(BaseModel):
+    """Structured operational health summary (strictly separate from trade signals)."""
+
+    generated_at: datetime
+    provider_statuses: list[ProviderHealthState] = Field(default_factory=list)
+    unconfigured_providers: list[str] = Field(default_factory=list)
+    degraded_or_open_circuits: list[str] = Field(default_factory=list)
+    data_freshness: dict[str, str] = Field(default_factory=dict)
+    scheduler_status: str = "stopped"
+    pending_proposals_count: int = 0
+    pending_orders_count: int = 0
+    reconciliation_status: str = "idle"
+    recent_failures: list[str] = Field(default_factory=list)
+
+
+def build_operational_health_summary(
+    *,
+    health_tracker: ProviderHealthTracker,
+    scheduler_status: str = "stopped",
+    pending_proposals_count: int = 0,
+    pending_orders_count: int = 0,
+    reconciliation_status: str = "idle",
+    data_freshness: dict[str, str] | None = None,
+    open_circuits: list[str] | None = None,
+) -> OperationalHealthSummary:
+    """Build a structured operational health report without generating trade advice."""
+    states = health_tracker.list_states()
+    unconf = [s.provider for s in states if s.status == ProviderHealthStatus.NOT_CONFIGURED]
+    failures = [
+        f"{s.provider}: {s.last_error}"
+        for s in states
+        if s.last_error and s.status != ProviderHealthStatus.CONNECTED
+    ]
+    return OperationalHealthSummary(
+        generated_at=datetime.now(tz=UTC),
+        provider_statuses=states,
+        unconfigured_providers=unconf,
+        degraded_or_open_circuits=list(open_circuits or []),
+        data_freshness=dict(data_freshness or {}),
+        scheduler_status=scheduler_status,
+        pending_proposals_count=pending_proposals_count,
+        pending_orders_count=pending_orders_count,
+        reconciliation_status=reconciliation_status,
+        recent_failures=failures,
+    )
