@@ -28,6 +28,14 @@
 ## 3. Backtesting & Execution Simulation (`HistoricalBacktestRunner`)
 
 - **Causal Execution**: Strategies evaluate strictly on `bars[:i+1]`. Orders emitted at bar `i` close are queued and filled on bar `i+1`+ (`MARKET` at next bar open; `LIMIT`, `STOP`, `STOP_LIMIT` via `try_fill_entry_on_bar`).
+- **Simple `BacktestEngine` Quickstart**:
+  ```python
+  from trademind.execution.backtest import BacktestConfig, BacktestEngine
+
+  engine = BacktestEngine(BacktestConfig(initial_capital=100_000.0, fee_bps_per_side=5.0))
+  # Strategy receives only bars[:i+1]; fills occur at bars[i+1].open
+  ```
+- **12 Core `PerformanceMetrics` Fields**: `win_rate`, `profit_factor`, `expectancy`, `net_profit`, `gross_profit`, `gross_loss`, `max_drawdown_pct`, `sharpe_ratio`, `sortino_ratio`, `average_r_multiple`, `recovery_factor`, `trade_frequency_per_100_bars`.
 - **Conservative Intrabar Ordering**: When both `stop_loss` and `take_profit` are touched on the same candle, `stop_loss_ambiguous_bar` is always executed first and counted in `ambiguous_bars_count`.
 - **Gap-Through-Stop**: When a bar opens beyond `stop_loss`, exit executes at `bar.open` (`gap_stop_loss`).
 - **Fees, Slippage & Financing**:

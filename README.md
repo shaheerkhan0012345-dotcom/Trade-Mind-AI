@@ -108,7 +108,7 @@ Public Binance, CoinGecko, and official RSS adapters require no API key. Optiona
   .\.venv\Scripts\python.exe -m trademind performance
   ```
 - **Manual Signal Approval**: Valid `BUY`/`SELL` proposals enter `PENDING_REVIEW` in `ApprovalWorkflowStore` and require explicit approval matching the exact `signal_id` and `proposed_order` SHA-256 hash before `ExecutionGate` routes them to `PaperTradingEngine` or a sandbox adapter. `NO_TRADE` signals never enter the approval lifecycle. See [Approval Workflow](docs/APPROVAL_WORKFLOW_GUIDE.md).
-- **Backtesting & Research**: See [Research & Backtesting](docs/RESEARCH_AND_BACKTESTING.md) and [Backtesting](docs/BACKTESTING.md).
+- **Backtesting & Research**: See [Research & Backtesting](docs/RESEARCH_AND_BACKTESTING.md).
 - **Sandbox Integration**: Configure `TRADEMIND_EXECUTION__SANDBOX_ENABLED=true` with paper/testnet credentials only. Production endpoints (such as `https://api.alpaca.markets` when `paper=True`) are rejected. See [Sandbox Integration Guide](docs/SANDBOX_INTEGRATION_GUIDE.md).
 
 ---

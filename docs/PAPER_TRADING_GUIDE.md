@@ -1,9 +1,20 @@
-# Paper-Trading Validation Guide
+# Paper-Trading & Validation Guide
 
-TradeMind AI supports controlled forward paper trading using real market data
-with `TRADEMIND_EXECUTION__MODE=paper` and `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false`.
+`PaperTradingEngine` (`trademind.execution.paper`) simulates execution with virtual cash balances, fees, slippage, and automatic stop-loss / take-profit triggers. Every record and portfolio report is explicitly marked `simulated=True`.
 
-## Commands
+Live trading remains **disabled by default** (`TRADEMIND_EXECUTION__MODE=paper`, `TRADEMIND_EXECUTION__LIVE_TRADING_ENABLED=false`).
+
+## Python API Example
+```python
+from trademind.execution.paper import PaperTradingEngine
+
+paper = PaperTradingEngine(initial_balance=100_000.0)
+# paper.execute_signal(signal, quantity=10.0)
+# paper.update_market_price("AAPL", 105.0)
+# report = paper.portfolio_report()
+```
+
+## CLI Commands
 ```powershell
 # 1. Verify configured & public providers
 python -m trademind doctor
