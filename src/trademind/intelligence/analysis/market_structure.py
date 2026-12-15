@@ -194,8 +194,8 @@ class AdvancedMarketStructureAnalyzer:
         vals = ind.values
         atr_val = vals.get("atr_14")
         adx_val = vals.get("adx_14")
-        ema_20 = vals.get("ema_20")
-        ema_50 = vals.get("ema_50")
+        ema_20 = vals.get("ema_20") or vals.get("ema_12")
+        ema_50 = vals.get("ema_50") or vals.get("ema_26")
 
         # 3. Causal BOS and CHoCH detection (zero future lookahead)
         confirmed_only = [s for s in detailed_swings if s.confirmed]

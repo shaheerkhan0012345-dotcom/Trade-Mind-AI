@@ -70,7 +70,7 @@ TradeMind AI is a portable, three-layer AI trading intelligence skill and Python
 - **Known Limitations**:
   - Live Claude.ai UI upload and live provider/sandbox E2E tests (`TRADEMIND_RUN_LIVE_TESTS=1`) were not executed in this offline environment.
   - OHLCV-based liquidity/sweep/order-block detection and backtest spread/slippage are model estimates, not live order-book depth.
-  - `sr_reaction` and `liquidity_sweep_reversal` in `regime_intelligence.py` safely return `NO_TRADE` due to attribute-name mismatch against `LiquiditySRReport` (tracked in Phase 20.1/20.6).
+  - Key-gated external market-data, news, calendar, and sandbox broker adapters are mock-tested until user credentials are supplied.
 
 ---
 

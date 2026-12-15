@@ -366,6 +366,7 @@ def test_mcp_server_registration_and_graceful_shutdown(
 
     monkeypatch.setitem(sys.modules, "mcp", fake_mcp)
     monkeypatch.setitem(sys.modules, "mcp.server", fake_server)
+    monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", None)
     monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", fake_fastmcp)
 
     adapter = _StubMarketAdapter()

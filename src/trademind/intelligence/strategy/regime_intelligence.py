@@ -1106,44 +1106,49 @@ class AdvancedStrategyEngine:
                 target_logic = "3.0x ATR(14) volatility expansion target"
                 met.extend(["Bearish close below lower Bollinger Band", "Volatility expansion"])
                 conf = 0.75
-        elif sid == "sr_reaction" and atr > 0:
-            zones = getattr(liq_sr, "sr_zones", [])
+        elif sid == "sr_reaction" and atr > 0 and liq_sr is not None:
+            zones = list(liq_sr.support_zones) + list(liq_sr.resistance_zones)
             for z in zones:
-                if z.touches >= 2 and z.lower_bound <= close <= z.upper_bound:
-                    if z.kind == "support" and bars[-1].close > bars[-1].open:
+                if z.reactions_count >= 2 and z.lower_bound <= close <= z.upper_bound:
+                    if z.zone_type == "support" and bars[-1].close > bars[-1].open:
                         direction = TradeDecision.LONG
                         stop_loss = z.lower_bound - 0.75 * atr
                         take_profit = close + 2.0 * max(atr, close - stop_loss)
                         stop_logic = "0.75x ATR(14) below support zone"
                         target_logic = "2.0x risk target from support reaction"
-                        met.append(f"Bullish reaction inside {z.touches}-touch support zone")
+                        met.append(
+                            f"Bullish reaction inside {z.reactions_count}-touch support zone"
+                        )
                         conf = 0.72
                         break
-                    if z.kind == "resistance" and bars[-1].close < bars[-1].open:
+                    if z.zone_type == "resistance" and bars[-1].close < bars[-1].open:
                         direction = TradeDecision.SHORT
                         stop_loss = z.upper_bound + 0.75 * atr
                         take_profit = close - 2.0 * max(atr, stop_loss - close)
                         stop_logic = "0.75x ATR(14) above resistance zone"
                         target_logic = "2.0x risk target from resistance reaction"
-                        met.append(f"Bearish reaction inside {z.touches}-touch resistance zone")
+                        met.append(
+                            f"Bearish reaction inside {z.reactions_count}-touch resistance zone"
+                        )
                         conf = 0.72
                         break
-        elif sid == "liquidity_sweep_reversal" and atr > 0:
-            sweeps = getattr(liq_sr, "sweeps", [])
-            recent_sweeps = [s for s in sweeps if s.reclaimed and s.reversal_confirmed]
+        elif sid == "liquidity_sweep_reversal" and atr > 0 and liq_sr is not None:
+            recent_sweeps = [
+                s for s in liq_sr.sweep_events if s.reclaimed_level and s.reversal_confirmed
+            ]
             if recent_sweeps:
                 latest_sweep = recent_sweeps[-1]
-                if latest_sweep.side == "sell_side":
+                if latest_sweep.kind == "sell_side_sweep":
                     direction = TradeDecision.LONG
-                    stop_loss = latest_sweep.level - 0.75 * atr
+                    stop_loss = latest_sweep.price_level - 0.75 * atr
                     take_profit = close + 2.0 * max(atr, close - stop_loss)
                     stop_logic = "0.75x ATR(14) below swept sell-side liquidity level"
                     target_logic = "2.0x risk target on reclaimed sweep"
                     met.append("Reclaimed sell-side liquidity sweep with reversal confirmation")
                     conf = 0.74
-                elif latest_sweep.side == "buy_side":
+                elif latest_sweep.kind == "buy_side_sweep":
                     direction = TradeDecision.SHORT
-                    stop_loss = latest_sweep.level + 0.75 * atr
+                    stop_loss = latest_sweep.price_level + 0.75 * atr
                     take_profit = close - 2.0 * max(atr, stop_loss - close)
                     stop_logic = "0.75x ATR(14) above swept buy-side liquidity level"
                     target_logic = "2.0x risk target on reclaimed sweep"

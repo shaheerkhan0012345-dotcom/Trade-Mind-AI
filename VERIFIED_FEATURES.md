@@ -1,34 +1,27 @@
 # Verified Features Matrix — TradeMind AI
 
 Classification categories:
-1. **Verified by deterministic tests** — Pure local/deterministic logic verified by unit & integration tests.
-2. **Verified against a real external provider** — Public endpoint connectivity and response parsing verified against the live external service.
-3. **Implemented but mock-tested** — External API/broker integration verified against official docs and `httpx.MockTransport` / mock clients; not tested against live endpoints (credentials `NOT_CONFIGURED`).
+1. **Deterministically tested** — Pure local/deterministic logic verified by unit & integration tests.
+2. **Verified against a real external provider / runtime** — Verified against real `mcp` runtime or live public endpoints (when `TRADEMIND_RUN_LIVE_TESTS=1` is enabled).
+3. **Mock-tested** — External API/broker integration verified against `httpx.MockTransport` / mock clients; live endpoints require credentials (`TRADEMIND_RUN_LIVE_TESTS=1`).
 4. **Partially implemented** — Core structure exists with documented limitations.
 5. **Not implemented** — Planned in roadmap without runtime implementation.
 
 | Component / Feature | Classification | Evidence / Notes |
 | :--- | :--- | :--- |
-| Universal `SKILL.md` (`agentskills.io`) | **1. Verified by deterministic tests** | `tests/unit/test_skill_structure.py` |
-| 25 Knowledge Modules & 3 Rulebooks (`knowledge/`, `rules/`) | **1. Verified by deterministic tests** | `tests/unit/test_knowledge_base.py`, `test_security_and_compatibility.py` |
-| `FileSystemKnowledgeRepository` (`src/trademind/knowledge/`) | **1. Verified by deterministic tests** | `tests/unit/test_security_and_compatibility.py` |
-| Cross-platform skill installer (`scripts/install_skill.py`) | **1. Verified by deterministic tests** | Tested `tmp_path` install & Claude.ai ZIP packaging |
-| Config, Exceptions & Rotating Secret-Redacting Logging (`core/`) | **1. Verified by deterministic tests** | `test_config.py`, `test_exceptions.py`, `test_logging.py`, `test_phase13_6_system.py` |
-| 16 Technical Indicators (`SMA`..`PSAR`) | **1. Verified by deterministic tests** | `tests/unit/test_indicators.py` |
-| Price Action, Rule-Based SMC, Volume/Order Flow, MTF | **1. Verified by deterministic tests** | `tests/unit/test_technical_analysis.py` |
-| Multi-Market Analytics (FX Pips/Lots, Crypto Funding/Peg, Commodities) | **1. Verified by deterministic tests** | `tests/unit/test_market_data_analytics.py` |
-| `MarketDataNormalizer`, `SymbolMapper`, `FallbackMarketDataClient` | **1. Verified by deterministic tests** | `test_market_data_infra_phase13_1.py`, `test_phase13_validation.py` |
-| `BinanceAdapter` & `CoinGeckoAdapter` (public endpoints) | **2. Verified against a real external provider** | `python -m trademind doctor`, `TRADEMIND_RUN_LIVE_TESTS=1 pytest tests/integration/test_live_providers.py` |
-| `OfficialRSSNewsAdapter` (Fed/ECB/BoE/SEC public RSS/Atom) | **2. Verified against a real external provider** | `python -m trademind doctor`, `python -m trademind news --feed fed_monetary` |
-| Key-Gated Market Data (`AlphaVantageAdapter`, `FinnhubAdapter`, `FMPAdapter`) | **3. Implemented but mock-tested** | `test_market_data_adapters.py`, `test_market_data_infra_phase13_1.py` |
-| Key-Gated News & Calendar (`Finnhub*`, `NewsAPI`, `FMP*`, `MarketNewsAPI`, `TE`, `FRED`) | **3. Implemented but mock-tested** | `test_news_and_calendar.py`, `test_news_calendar_phase13_2.py` |
-| `NewsProcessor`, `NewsStore`, `CalendarStore`, `assess_event_impact` | **1. Verified by deterministic tests** | `test_news_and_calendar.py`, `test_news_calendar_phase13_2.py` |
-| `CentralIntelligenceEngine` & `StrategyEvaluationEngine` (6 strategies) | **1. Verified by deterministic tests** | `test_strategy_and_pipeline.py`, `test_intelligence_integration_phase13_3.py` |
-| `TradeSignalGenerator` & `RiskManagementEngine` | **1. Verified by deterministic tests** | `tests/unit/test_signals_and_risk.py` |
-| Causal `BacktestEngine`, 12 Metrics & Walk-Forward | **1. Verified by deterministic tests** | `tests/unit/test_execution_layer.py` |
-| `PaperTradingEngine`, `SignalTracker`, `PerformanceAnalyticsEngine` | **1. Verified by deterministic tests** | `test_paper_execution_phase13_4.py`, `test_tracking_analytics_phase13_5.py` |
-| `MonitoringScheduler`, `ProviderHealthTracker`, `OperationalReport` | **1. Verified by deterministic tests** | `tests/unit/test_phase13_6_system.py` |
-| Broker Adapters (`AlpacaBrokerAdapter`, `CCXTBrokerAdapter`) & `AuthorizedLiveExecutor` | **3. Implemented but mock-tested** | `tests/unit/test_execution_layer.py`, `test_live_sell_and_binance_futures.py` |
-| `TradeMindMCPTools` (8 read-only tools) | **1. Verified by deterministic tests** | `tests/unit/test_integrations_and_mcp.py` |
-| `FastMCP` server entrypoint (`src/trademind/mcp/server.py`) | **4. Partially implemented** | Requires optional `pip install -e ".[mcp]"`; not runtime-tested with `mcp` installed |
-| Optional FastAPI HTTP service (`trademind.api`) | **5. Not implemented** | Planned for a future phase; no runtime code exists |
+| Universal `SKILL.md` (`agentskills.io`) & 25 Knowledge Modules | **1. Deterministically tested** | `test_skill_structure.py`, `test_knowledge_base.py`, `test_claude_packaging_phase15_2.py` |
+| Portable Skill Packager (`scripts/install_skill.py`) & `dist/trademind-ai-skill*.zip` | **1. Deterministically tested** | `validate_skill_package` passes (`81,783` bytes) |
+| Config, Exceptions, Secret Redaction (`core/security.py`, `logging.py`) | **1. Deterministically tested** | `test_security_phase20_2.py`, `test_config.py`, `test_logging.py` |
+| Atomic Persistence, Schema Migration & SHA-256 `BackupManager` (`core/persistence.py`) | **1. Deterministically tested** | `test_persistence_recovery_phase20_3.py` |
+| `RetryPolicy`, `RateLimiter`, `ResilientProviderExecutor`, `ProviderCircuitBreaker` | **1. Deterministically tested** | `test_provider_resilience_phase20_4.py` |
+| 16 Technical Indicators, Market Structure, Liquidity/S&R, Price Action, MTF Confluence | **1. Deterministically tested** | `test_indicators.py`, `test_market_structure_phase18_1.py`..`test_multi_timeframe_phase18_4.py` |
+| `MarketRegimeDetector`, `ADVANCED_STRATEGY_REGISTRY`, `UnifiedIntelligencePipeline` | **1. Deterministically tested** | `test_strategy_regime_phase18_5.py`, `test_unified_intelligence_phase18_6.py` |
+| `SkillEngineInterface` (`17` tools) & `TradeMindToolInterface` (`28` tools) | **1. Deterministically tested** | `test_mcp_tool_interface_phase15_3.py`, `test_phase21_4_claude_e2e.py` |
+| `MCPServer` / `FastMCP` (`src/trademind/mcp/server.py`) | **2. Verified against real MCP runtime** | `tests/integration/test_mcp_runtime_live.py` (`mcp 2.x` installed & exercised) |
+| `BinanceAdapter`, `CoinGeckoAdapter`, `OfficialRSSNewsAdapter` | **3. Mock-tested (live opt-in)** | Mock-tested in unit suites; `tests/integration/test_live_providers.py` skipped without `TRADEMIND_RUN_LIVE_TESTS=1` |
+| Key-Gated Data/News/Calendar (`AV`, `Finnhub`, `FMP`, `NewsAPI`, `MarketNewsAPI`, `TE`, `FRED`) | **3. Mock-tested** | Mock-tested; requires user API keys |
+| Approval Workflow (`ApprovalWorkflowStore`), `ExecutionGate`, `PaperTradingEngine` | **1. Deterministically tested** | `test_signal_lifecycle_phase16_1.py`..`test_phase16_6_approval_e2e.py` |
+| Sandbox Brokers (`AlpacaBrokerAdapter`, `BinanceSpotTestnetAdapter`, `CCXTBrokerAdapter`) | **3. Mock-tested (live opt-in)** | `test_sandbox_architecture_phase17_1.py`..`test_phase17_6_sandbox_e2e.py` (`test_phase17_6_sandbox_e2e.py` skipped without live sandbox creds) |
+| Historical Backtesting, Execution Sim, Analytics, Walk-Forward, Optimization, Qualification | **1. Deterministically tested** | `test_historical_backtest_phase19_1.py`..`test_unified_research_phase19_6.py` |
+| Claude.ai Browser/Desktop UI Upload | **4. Partially implemented** | ZIP validated locally; live Claude.ai UI upload requires manual verification in user's Claude account |
+| Optional FastAPI HTTP Service (`trademind.api`) | **5. Not implemented** | Planned outside current CLI/MCP scope |

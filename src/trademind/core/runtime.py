@@ -138,12 +138,14 @@ def check_runtime_health(
 
 
 def verify_optional_mcp_available() -> dict[str, Any]:
-    """Report whether the optional `mcp` package is installed."""
-    try:
-        importlib.import_module("mcp.server.fastmcp")
-        return {"mcp_installed": True}
-    except ImportError:
-        return {
-            "mcp_installed": False,
-            "install_hint": 'pip install -e ".[mcp]"',
-        }
+    """Report whether the optional `mcp` package (v1 FastMCP or v2 MCPServer) is installed."""
+    for mod in ("mcp.server.mcpserver", "mcp.server.fastmcp"):
+        try:
+            importlib.import_module(mod)
+            return {"mcp_installed": True, "backend": mod}
+        except ImportError:
+            continue
+    return {
+        "mcp_installed": False,
+        "install_hint": 'pip install -e ".[mcp]"',
+    }

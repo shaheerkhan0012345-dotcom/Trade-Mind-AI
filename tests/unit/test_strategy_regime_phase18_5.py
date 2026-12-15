@@ -263,3 +263,72 @@ def test_risk_aware_rejections_drift_blackout_and_liquidity() -> None:
         low_liquidity=True,
     )
     assert liq_report.final_decision == TradeDecision.NO_TRADE
+
+
+def test_sr_reaction_and_liquidity_sweep_reversal_use_real_fields() -> None:
+    from trademind.intelligence.analysis.liquidity_sr import (
+        LiquiditySRReport,
+        LiquiditySweepEvent,
+        PriceZone,
+        VolumeContextReport,
+    )
+
+    engine = AdvancedStrategyEngine()
+    bull_bars = _make_bars(_realistic_uptrend_closes(80), spread=0.6)
+    last_close = bull_bars[-1].close
+    # Ensure last bar is bullish
+    b = bull_bars[-1]
+    bull_bars[-1] = OHLCVBar(
+        symbol=b.symbol,
+        timeframe=b.timeframe,
+        timestamp=b.timestamp,
+        open=last_close - 0.5,
+        high=b.high,
+        low=b.low,
+        close=last_close,
+        volume=b.volume,
+    )
+    fake_liq = LiquiditySRReport(
+        symbol="BTCUSDT",
+        asset_class=AssetClass.CRYPTO,
+        timeframe=Timeframe.H1,
+        analyzed_at=b.timestamp,
+        current_price=last_close,
+        support_zones=[
+            PriceZone(
+                zone_type="support",
+                lower_bound=last_close - 1.0,
+                upper_bound=last_close + 0.5,
+                midpoint=last_close - 0.25,
+                reactions_count=3,
+                last_reaction_at=b.timestamp,
+                distance_pct=0.1,
+                strength_score=0.8,
+            )
+        ],
+        sweep_events=[
+            LiquiditySweepEvent(
+                kind="sell_side_sweep",
+                price_level=last_close - 0.8,
+                detection_timestamp=b.timestamp,
+                timeframe=Timeframe.H1,
+                candle_evidence="Wick sweep and reclaim",
+                confirmation_status="confirmed_reversal",
+                reclaimed_level=True,
+                reversal_confirmed=True,
+            )
+        ],
+        volume_report=VolumeContextReport(volume_available=True, volume_type="exchange_volume"),
+    )
+    rep = engine.evaluate(
+        "BTCUSDT",
+        AssetClass.CRYPTO,
+        Timeframe.H1,
+        bull_bars,
+        strategy_ids={"sr_reaction", "liquidity_sweep_reversal"},
+        precomputed_liq_sr=fake_liq,
+    )
+    sr_ev = next(e for e in rep.evaluations if e.strategy_id == "sr_reaction")
+    sw_ev = next(e for e in rep.evaluations if e.strategy_id == "liquidity_sweep_reversal")
+    assert sr_ev.eligible is True and sr_ev.direction == TradeDecision.LONG
+    assert sw_ev.eligible is True and sw_ev.direction == TradeDecision.LONG

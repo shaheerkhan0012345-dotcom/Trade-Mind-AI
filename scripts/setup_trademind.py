@@ -17,9 +17,7 @@ from trademind.core.runtime import (
 
 def run_setup(*, state_dir: Path, env_file: Path, env_example: Path, check_only: bool) -> int:
     """Validate Python, dependencies, config, and storage without requiring API keys."""
-    if sys.version_info.major < 3 or (
-        sys.version_info.major == 3 and sys.version_info.minor < 11
-    ):
+    if sys.version_info.major < 3 or (sys.version_info.major == 3 and sys.version_info.minor < 11):
         print(f"[ERROR] Python 3.11+ is required (found {sys.version.split()[0]}).")
         return 1
     print(f"[OK] Python {sys.version.split()[0]}")

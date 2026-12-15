@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
 from typing import Any
 
 from trademind.core.exceptions import ConfigurationError
@@ -29,20 +31,38 @@ def _build_default_interface(tools: TradeMindMCPTools | None = None) -> TradeMin
     )
 
 
+def _load_mcp_server_class() -> type[Any]:
+    """Load MCPServer (mcp>=2) with fallback to FastMCP (mcp<2)."""
+    if "mcp" in sys.modules and sys.modules["mcp"] is None:
+        raise ConfigurationError(
+            "Optional 'mcp' package is not installed. Install with: pip install -e '.[mcp]'"
+        )
+    for mod_name, cls_name in (
+        ("mcp.server.mcpserver", "MCPServer"),
+        ("mcp.server.fastmcp", "FastMCP"),
+    ):
+        if mod_name in sys.modules and sys.modules[mod_name] is None:
+            continue
+        try:
+            mod = importlib.import_module(mod_name)
+            cls = getattr(mod, cls_name, None)
+            if isinstance(cls, type):
+                return cls
+        except ImportError:
+            continue
+    raise ConfigurationError(
+        "Optional 'mcp' package is not installed. Install with: pip install -e '.[mcp]'"
+    )
+
+
 def create_mcp_server(
     tools: TradeMindMCPTools | None = None,
     interface: TradeMindToolInterface | None = None,
 ) -> Any:
-    """Create a FastMCP server instance if the optional `mcp` package is installed."""
-    try:
-        from mcp.server.fastmcp import FastMCP  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise ConfigurationError(
-            "Optional 'mcp' package is not installed. Install with: pip install -e '.[mcp]'"
-        ) from exc
-
+    """Create an MCP server instance if the optional `mcp` package is installed."""
+    server_cls = _load_mcp_server_class()
     iface = interface or _build_default_interface(tools=tools)
-    mcp = FastMCP("TradeMindAI")
+    mcp = server_cls("TradeMindAI")
     for tool_name in iface.EXPOSED_TOOLS:
         mcp.add_tool(getattr(iface, tool_name))
     return mcp
