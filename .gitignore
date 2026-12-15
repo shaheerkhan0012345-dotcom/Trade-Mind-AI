@@ -30,6 +30,10 @@ env/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+secrets.json
+credentials.json
 
 # Testing & linting
 .pytest_cache/
@@ -44,7 +48,8 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Runtime data & logs
+# Runtime data, backups, and logs
 logs/
 *.log
 data/
+backups/
