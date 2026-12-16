@@ -1,4 +1,4 @@
-# TradeMind AI (`v0.4.0`)
+# TradeMind AI (`v0.1.0`)
 
 **Open-Source Conversational AI Trading Intelligence Skill & Python Quantitative Engine**
 

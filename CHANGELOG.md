@@ -2,6 +2,14 @@
 
 All notable changes to TradeMind AI will be documented in this file.
 
+## [0.1.0] — 2026-12-16 (Final Verified Release — Package & Skill `0.1.0`)
+
+### Added & Fixed (Phases 29–44 Hardening)
+- **Canonical Release Version (`0.1.0`)**: Unified release version `0.1.0` across `pyproject.toml`, `trademind.__version__`, `SKILL.md`, `README.md`, `CHANGELOG.md`, `docs/RELEASE_NOTES_v0.1.0.md`, and `dist/` ZIPs (`Trade-Mind-AI-source-0.1.0.zip`, `trademind-ai-skill-0.1.0.zip`).
+- **Combined-Mode Context & Conflict Safety (Phases 29, 43–44)**: Requires both `symbol` and `timeframe` to be present, unambiguous, and matched between visual and quantitative analyses; missing, unknown, ambiguous, or mismatched context forces `NO_TRADE` and clears actionable trade levels while preserving `quantitative_audit`.
+- **Multi-Market Metadata & Math Hardening (Phases 30–32, 38–42)**: Verified CLI/combined metadata propagation across all five markets, mathematically consistent Wilder RSI (neutral 50.0 on flat series), incomplete-candle handling (`--exclude-unverified-latest`), extreme-value/negative-TP protection, and `python -I` isolated Skill ZIP execution.
+- **Release Packaging & Security**: `261` tests collected (`259 passed, 2 skipped` with `[mcp]` extra; `258 passed, 3 skipped` without `[mcp]`), `ruff` + `mypy` clean, and `scripts/secret_scan.py` `0` findings across repository and ZIPs.
+
 ## [0.4.0] — 2026-12-15 (Phases 21–28: Standalone Quantitative Claude Skill Release)
 
 ### Added

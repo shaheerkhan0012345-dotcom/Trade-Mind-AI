@@ -26,7 +26,8 @@ instructions below for your platform.
    - **Chart Screenshot**: Upload a chart image (PNG/JPG/WebP) to run Visual Analysis.
    - **OHLCV CSV / JSON**: Upload a historical OHLCV `.csv` or `.json` file (e.g., TradingView/exchange export) to run `scripts/standalone_analyze.py` across `crypto`, `forex`, `stocks`/`equity`, `indices`/`index`, or `commodities`/`commodity`.
    - **Combined**: Upload both a chart screenshot and OHLCV CSV/JSON for independent comparison.
-4. **Live Data Limitation**: Claude's code-execution sandbox has no outbound internet access by default, so live market quotes, news, and macro calendars are not guaranteed without connecting the optional local Python CLI or MCP server.
+4. **Live Data & Host Verification Limitation**: Claude's code-execution sandbox has no outbound internet access by default, so live market quotes, news, and macro calendars are not guaranteed without connecting the optional local Python CLI or MCP server. Hosted `Claude.ai` execution has **not** been tested in this environment (packaging, `validate_skill_package()`, `secret_scan.py`, and `python -I` isolated execution were verified locally).
+5. **Source vs. Skill Packages**: Use `dist/trademind-ai-skill-0.1.0.zip` (or `dist/trademind-ai-skill.zip`) for Claude Skill upload, and `dist/Trade-Mind-AI-source-0.1.0.zip` for full Python runtime source installation.
 
 ---
 
