@@ -20,6 +20,7 @@ import argparse
 import csv
 import json
 import math
+import statistics
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -27,6 +28,9 @@ from pathlib import Path
 from typing import Any
 
 SUPPORTED_MARKETS = frozenset({"crypto", "forex", "equity", "index", "commodity"})
+MAX_SAFE_PRICE = 1e15
+MIN_SAFE_PRICE = 1e-12
+MAX_SAFE_VOLUME = 1e18
 MARKET_ALIASES: dict[str, str] = {
     "crypto": "crypto",
     "cryptocurrency": "crypto",
@@ -236,7 +240,27 @@ _TIMEFRAME_SECONDS: dict[str, int] = {
 }
 
 _COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
-    "timestamp": ("timestamp", "time", "date", "datetime", "open_time", "t", "ts"),
+    "timestamp": (
+        "timestamp",
+        "time",
+        "date",
+        "datetime",
+        "open_time",
+        "open_time_ms",
+        "timestamp_ms",
+        "time_ms",
+        "ts_ms",
+        "open_timestamp",
+        "t",
+        "ts",
+    ),
+    "close_timestamp": (
+        "close_time_ms",
+        "close_time",
+        "close_timestamp",
+        "end_time",
+        "end_time_ms",
+    ),
     "open": ("open", "o", "open_price"),
     "high": ("high", "h", "high_price"),
     "low": ("low", "l", "low_price"),
@@ -273,6 +297,7 @@ class DataQualityReport:
     gap_count: int = 0
     expected_session_gaps: int = 0
     unexpected_gaps: int = 0
+    gap_severity: str = "none"
     volume_available: bool = True
     latest_candle_status: str = "unknown"
     excluded_incomplete_count: int = 0
@@ -366,9 +391,23 @@ def _resolve_field(row: dict[str, Any], canonical: str) -> tuple[bool, Any]:
 
 def _load_raw_records(path: Path) -> tuple[str, list[dict[str, Any]], list[str]]:
     suffix = path.suffix.lower()
-    text = path.read_text(encoding="utf-8-sig")
-    if not text.strip():
-        return suffix.lstrip(".") or "unknown", [], ["Input file is empty."]
+    fmt_guess = suffix.lstrip(".") or "unknown"
+    try:
+        raw_bytes = path.read_bytes()
+    except FileNotFoundError:
+        return fmt_guess, [], [f"Input file not found: '{path}'."]
+    except (IsADirectoryError, PermissionError, OSError) as exc:
+        return fmt_guess, [], [f"Cannot read input file '{path}': {exc}"]
+
+    if not raw_bytes.strip():
+        return fmt_guess, [], ["Input file is empty."]
+    if b"\x00" in raw_bytes:
+        return fmt_guess, [], ["Input appears to be binary data rather than UTF-8 CSV or JSON."]
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        return fmt_guess, [], [f"File encoding error (expected UTF-8 text): {exc}"]
 
     if suffix == ".json" or text.lstrip().startswith(("[", "{")):
         try:
@@ -414,10 +453,23 @@ def _load_raw_records(path: Path) -> tuple[str, list[dict[str, Any]], list[str]]
         return "json", dict_rows, []
 
     # CSV fallback
-    reader = csv.DictReader(text.splitlines())
-    if reader.fieldnames is None:
-        return "csv", [], ["CSV header row is missing."]
-    return "csv", list(reader), []
+    try:
+        reader = csv.DictReader(text.splitlines())
+        fieldnames = reader.fieldnames
+        if fieldnames is None:
+            return "csv", [], ["CSV header row is missing."]
+        if len(fieldnames) == 1 and any(sep in fieldnames[0] for sep in (";", "\t", "|")):
+            return (
+                "csv",
+                [],
+                [
+                    "CSV appears to use a non-comma delimiter (';', tab, or '|'); "
+                    "expected comma ','."
+                ],
+            )
+        return "csv", list(reader), []
+    except csv.Error as exc:
+        return "csv", [], [f"Malformed CSV syntax: {exc}"]
 
 
 def load_and_validate_ohlcv(
@@ -443,8 +495,10 @@ def load_and_validate_ohlcv(
     seen_ts: set[datetime] = set()
     missing_vol_count = 0
 
+    expected_sec = _TIMEFRAME_SECONDS.get(timeframe.lower())
     for idx, raw in enumerate(raw_rows, start=1):
         has_ts, raw_ts = _resolve_field(raw, "timestamp")
+        has_close_ts, raw_close_ts = _resolve_field(raw, "close_timestamp")
         has_o, raw_o = _resolve_field(raw, "open")
         has_h, raw_h = _resolve_field(raw, "high")
         has_l, raw_l = _resolve_field(raw, "low")
@@ -473,6 +527,23 @@ def load_and_validate_ohlcv(
             quality.errors.append(f"Row {idx}: OHLC prices must be strictly positive.")
             continue
 
+        if (
+            o_val > MAX_SAFE_PRICE
+            or h_val > MAX_SAFE_PRICE
+            or l_val > MAX_SAFE_PRICE
+            or c_val > MAX_SAFE_PRICE
+            or o_val < MIN_SAFE_PRICE
+            or h_val < MIN_SAFE_PRICE
+            or l_val < MIN_SAFE_PRICE
+            or c_val < MIN_SAFE_PRICE
+        ):
+            quality.invalid_rows += 1
+            quality.errors.append(
+                f"Row {idx}: OHLC price magnitude outside numeric safety bounds "
+                f"[{MIN_SAFE_PRICE}, {MAX_SAFE_PRICE}]."
+            )
+            continue
+
         if h_val < l_val or h_val < max(o_val, c_val) or l_val > min(o_val, c_val):
             quality.invalid_rows += 1
             quality.errors.append(
@@ -485,9 +556,9 @@ def load_and_validate_ohlcv(
             v_val = 0.0
         else:
             parsed_v = _parse_float(raw_v)
-            if parsed_v is None or parsed_v < 0:
+            if parsed_v is None or parsed_v < 0 or parsed_v > MAX_SAFE_VOLUME:
                 quality.invalid_rows += 1
-                quality.errors.append(f"Row {idx}: negative or invalid volume value.")
+                quality.errors.append(f"Row {idx}: negative, overflow, or invalid volume value.")
                 continue
             v_val = parsed_v
 
@@ -496,6 +567,19 @@ def load_and_validate_ohlcv(
             quality.invalid_rows += 1
             quality.errors.append(f"Row {idx}: invalid completeness flag {raw_closed!r}.")
             continue
+
+        if has_close_ts and raw_close_ts is not None and str(raw_close_ts).strip() != "":
+            close_ts = _parse_timestamp(raw_close_ts)
+            if close_ts is None or close_ts < ts:
+                quality.invalid_rows += 1
+                quality.errors.append(f"Row {idx}: invalid close timestamp {raw_close_ts!r}.")
+                continue
+            if (
+                expected_sec
+                and (close_ts - ts).total_seconds() < expected_sec * 0.85
+                and closed_val is not True
+            ):
+                closed_val = False
 
         if ts in seen_ts:
             quality.duplicate_timestamps += 1
@@ -614,7 +698,7 @@ def load_and_validate_ohlcv(
         )
 
     # Timeframe consistency / session-aware gap detection
-    expected_sec = _TIMEFRAME_SECONDS.get(timeframe.lower())
+    max_gap_mult = 0.0
     if expected_sec and len(valid_rows) >= 2:
         for i in range(1, len(valid_rows)):
             prev_ts = valid_rows[i - 1].timestamp
@@ -632,16 +716,55 @@ def load_and_validate_ohlcv(
                     quality.expected_session_gaps += 1
                 else:
                     quality.unexpected_gaps += 1
+                    max_gap_mult = max(max_gap_mult, delta / expected_sec)
         if quality.unexpected_gaps > 0:
-            quality.warnings.append(
-                f"Detected {quality.unexpected_gaps} unexpected timestamp gap(s) exceeding "
-                f"1.5x {timeframe} interval."
-            )
+            gap_ratio = quality.unexpected_gaps / max(len(valid_rows) - 1, 1)
+            if quality.unexpected_gaps >= 3 or gap_ratio > 0.10 or max_gap_mult > 10.0:
+                quality.gap_severity = "substantial"
+                quality.errors.append(
+                    f"Substantial missing candle intervals detected "
+                    f"({quality.unexpected_gaps} unexpected gap(s), max={max_gap_mult:.1f}x "
+                    f"{timeframe}); refusing signal generation on fragmented data."
+                )
+            else:
+                quality.gap_severity = "minor"
+                quality.warnings.append(
+                    f"Detected {quality.unexpected_gaps} minor unexpected timestamp gap(s) "
+                    f"exceeding 1.5x {timeframe} interval (max={max_gap_mult:.1f}x)."
+                )
         if quality.expected_session_gaps > 0:
             quality.warnings.append(
                 f"Observed {quality.expected_session_gaps} expected session/weekend closure gap(s) "
                 f"for '{asset_class}'."
             )
+
+    # Extreme price magnitude / outlier consistency checks (asset-agnostic)
+    if len(valid_rows) >= 2:
+        med_close = statistics.median(r.close for r in valid_rows)
+        for idx_bar, bar in enumerate(valid_rows, start=1):
+            if med_close > 0 and (bar.high / med_close > 50.0 or bar.low / med_close < 0.02):
+                quality.errors.append(
+                    f"Extreme price outlier at bar {idx_bar}: H={bar.high}, L={bar.low} vs "
+                    f"dataset median {med_close:.6g}."
+                )
+                break
+            if (bar.high - bar.low) / bar.close > 0.80:
+                quality.errors.append(
+                    f"Extreme single-bar range (>80% of close) at bar {idx_bar}: "
+                    f"H={bar.high}, L={bar.low}, C={bar.close}."
+                )
+                break
+            if idx_bar > 1:
+                prev_c = valid_rows[idx_bar - 2].close
+                jump = bar.close / prev_c if prev_c > 0 else 0.0
+                if jump > 10.0 or jump < 0.1:
+                    quality.errors.append(
+                        f"Extreme bar-to-bar close jump ({jump:.2f}x) at bar {idx_bar}."
+                    )
+                    break
+
+    if quality.errors:
+        return valid_rows, quality
 
     if len(valid_rows) < MIN_BARS_FOR_ANALYSIS:
         quality.errors.append(
@@ -1203,6 +1326,7 @@ def generate_signal_and_risk(
     risk_pct: float,
     market_context: dict[str, Any] | None = None,
     instrument_meta: dict[str, Any] | None = None,
+    min_risk_reward: float = MIN_RISK_REWARD,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build BUY / SELL / NO_TRADE signal and explicit risk analysis."""
     eligible = [s for s in strategies if s["eligible"]]
@@ -1306,21 +1430,7 @@ def generate_signal_and_risk(
         )
 
     risk_dist = 1.5 * float(atr)
-    if direction == "BUY":
-        stop_loss = entry - risk_dist
-        tp1 = entry + 1.5 * risk_dist
-        tp2 = entry + 2.5 * risk_dist
-        tp3 = entry + 3.5 * risk_dist
-        valid_sl = 0 < stop_loss < entry
-    else:
-        stop_loss = entry + risk_dist
-        tp1 = entry - 1.5 * risk_dist
-        tp2 = entry - 2.5 * risk_dist
-        tp3 = entry - 3.5 * risk_dist
-        valid_sl = stop_loss > entry
-
-    rr = abs(tp1 - entry) / abs(entry - stop_loss) if valid_sl else 0.0
-    if not valid_sl or rr + 1e-9 < MIN_RISK_REWARD:
+    if not (math.isfinite(entry) and math.isfinite(risk_dist) and entry > 0 and risk_dist > 0):
         return (
             {
                 "direction": "NO_TRADE",
@@ -1330,22 +1440,77 @@ def generate_signal_and_risk(
                 "take_profit_1": None,
                 "take_profit_2": None,
                 "take_profit_3": None,
-                "risk_reward_ratio": round(rr, 3),
+                "risk_reward_ratio": None,
                 "confidence_score": 0.0,
                 "invalidation_conditions": [],
                 "supporting_indicators": [],
-                "explanation": f"Invalid stop-loss or R:R ({rr:.2f}) below {MIN_RISK_REWARD}.",
+                "explanation": "Non-finite or non-positive entry/ATR distance; signal rejected.",
             },
             {
                 "risk_per_trade_pct": risk_pct,
                 "account_equity": account_equity,
                 "risk_amount": None,
-                "stop_distance": round(risk_dist, 6),
-                "stop_distance_pct": round(risk_dist / entry * 100.0, 4),
-                "risk_reward_ratio": round(rr, 3),
+                "stop_distance": None,
+                "stop_distance_pct": None,
+                "risk_reward_ratio": None,
                 "position_size_units": None,
-                "valid_stop_loss": valid_sl,
-                "warnings": ["Stop-loss or minimum R:R validation failed."],
+                "valid_stop_loss": False,
+                "warnings": ["Non-finite or non-positive entry/ATR distance."],
+            },
+        )
+
+    if direction == "BUY":
+        stop_loss = entry - risk_dist
+        tp1 = entry + 1.5 * risk_dist
+        tp2 = entry + 2.5 * risk_dist
+        tp3 = entry + 3.5 * risk_dist
+        levels_ok = (
+            all(math.isfinite(x) and x > 0 for x in (stop_loss, tp1, tp2, tp3))
+            and stop_loss < entry < tp1 < tp2 < tp3
+        )
+    else:
+        stop_loss = entry + risk_dist
+        tp1 = entry - 1.5 * risk_dist
+        tp2 = entry - 2.5 * risk_dist
+        tp3 = entry - 3.5 * risk_dist
+        levels_ok = (
+            all(math.isfinite(x) and x > 0 for x in (stop_loss, tp1, tp2, tp3))
+            and stop_loss > entry > tp1 > tp2 > tp3 > 0
+        )
+
+    rr = (
+        (abs(tp1 - entry) / abs(entry - stop_loss))
+        if (levels_ok and abs(entry - stop_loss) > 0)
+        else 0.0
+    )
+    if not levels_ok or rr + 1e-9 < min_risk_reward:
+        return (
+            {
+                "direction": "NO_TRADE",
+                "selected_strategy": best["strategy_name"],
+                "entry_price": None,
+                "stop_loss": None,
+                "take_profit_1": None,
+                "take_profit_2": None,
+                "take_profit_3": None,
+                "risk_reward_ratio": round(rr, 3) if math.isfinite(rr) else None,
+                "confidence_score": 0.0,
+                "invalidation_conditions": [],
+                "supporting_indicators": [],
+                "explanation": (
+                    f"Non-physical/invalid trade levels or R:R ({rr:.2f}) below {min_risk_reward}."
+                ),
+            },
+            {
+                "risk_per_trade_pct": risk_pct,
+                "account_equity": account_equity,
+                "risk_amount": None,
+                "stop_distance": round(risk_dist, 6) if math.isfinite(risk_dist) else None,
+                "stop_distance_pct": round(risk_dist / entry * 100.0, 4),
+                "risk_reward_ratio": round(rr, 3) if math.isfinite(rr) else None,
+                "position_size_units": None,
+                "valid_stop_loss": levels_ok,
+                "warnings": ["Stop-loss, positive target, or minimum R:R validation failed."],
             },
         )
 
@@ -1574,7 +1739,7 @@ def generate_signal_and_risk(
         "position_size_unit_label": pos_unit_label,
         "missing_metadata": missing_metadata,
         "invalid_metadata": invalid_metadata,
-        "valid_stop_loss": valid_sl,
+        "valid_stop_loss": levels_ok,
         "warnings": risk_warnings,
     }
     return signal, risk
@@ -1639,6 +1804,7 @@ def analyze_file(
     confirm_latest_closed: bool | None = None,
     exclude_unverified_latest: bool = False,
     exclude_incomplete: bool = True,
+    min_risk_reward: float = MIN_RISK_REWARD,
 ) -> dict[str, Any]:
     """Run complete standalone quantitative analysis on an OHLCV CSV or JSON file."""
     suggestion = suggest_market_from_symbol(symbol)
@@ -1735,6 +1901,7 @@ def analyze_file(
         risk_pct=risk_pct,
         market_context=market_ctx,
         instrument_meta=instrument_meta,
+        min_risk_reward=min_risk_reward,
     )
     signal["candle_confirmation_status"] = (
         "confirmed_closed_candles"
@@ -2057,6 +2224,7 @@ def analyze_combined(
     confirm_latest_closed: bool | None = None,
     exclude_unverified_latest: bool = False,
     exclude_incomplete: bool = True,
+    min_risk_reward: float = MIN_RISK_REWARD,
 ) -> dict[str, Any]:
     """Run quantitative analysis and compare independently against visual screenshot notes."""
     quant = analyze_file(
@@ -2070,6 +2238,7 @@ def analyze_combined(
         confirm_latest_closed=confirm_latest_closed,
         exclude_unverified_latest=exclude_unverified_latest,
         exclude_incomplete=exclude_incomplete,
+        min_risk_reward=min_risk_reward,
     )
     comp = compare_visual_and_quantitative(visual_observations, quant)
     quant["analysis_mode"] = select_analysis_mode(has_screenshot=True, has_ohlcv=True)
@@ -2193,6 +2362,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Exclude the latest candle if completeness metadata is missing.",
     )
     parser.add_argument(
+        "--min-rr",
+        type=float,
+        default=MIN_RISK_REWARD,
+        help="Minimum required reward-to-risk ratio (default: 1.5).",
+    )
+    parser.add_argument(
         "--format",
         default="json",
         choices=("json", "report"),
@@ -2200,55 +2375,90 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    inst_meta: dict[str, Any] = {}
-    if args.instrument_json is not None:
-        inst_meta.update(json.loads(args.instrument_json.read_text(encoding="utf-8")))
-    if args.price_precision is not None:
-        inst_meta["price_precision"] = args.price_precision
-    if args.pip_value is not None:
-        inst_meta["pip_value_per_lot"] = args.pip_value
-    if args.contract_multiplier is not None:
-        inst_meta["contract_multiplier"] = args.contract_multiplier
-    if args.account_currency is not None:
-        inst_meta["account_currency"] = args.account_currency
-    if args.tick_size is not None:
-        inst_meta["tick_size"] = args.tick_size
-    if args.tick_value is not None:
-        inst_meta["tick_value"] = args.tick_value
-    if args.quantity_precision is not None:
-        inst_meta["quantity_precision"] = args.quantity_precision
-    if args.quantity_step is not None:
-        inst_meta["quantity_step"] = args.quantity_step
+    try:
+        inst_meta: dict[str, Any] = {}
+        if args.instrument_json is not None:
+            inst_meta.update(json.loads(args.instrument_json.read_text(encoding="utf-8")))
+        if args.price_precision is not None:
+            inst_meta["price_precision"] = args.price_precision
+        if args.pip_value is not None:
+            inst_meta["pip_value_per_lot"] = args.pip_value
+        if args.contract_multiplier is not None:
+            inst_meta["contract_multiplier"] = args.contract_multiplier
+        if args.account_currency is not None:
+            inst_meta["account_currency"] = args.account_currency
+        if args.tick_size is not None:
+            inst_meta["tick_size"] = args.tick_size
+        if args.tick_value is not None:
+            inst_meta["tick_value"] = args.tick_value
+        if args.quantity_precision is not None:
+            inst_meta["quantity_precision"] = args.quantity_precision
+        if args.quantity_step is not None:
+            inst_meta["quantity_step"] = args.quantity_step
 
-    confirm_flag: bool | None = True if args.confirm_latest_closed else None
-    if args.visual_json is not None:
-        visual_obs = json.loads(args.visual_json.read_text(encoding="utf-8"))
-        result = analyze_combined(
-            args.file,
-            visual_obs,
-            symbol=args.symbol,
-            asset_class=args.market,
-            timeframe=args.timeframe,
-            account_equity=args.equity,
-            risk_pct=args.risk_pct,
-            instrument_meta=inst_meta or None,
-            confirm_latest_closed=confirm_flag,
-            exclude_unverified_latest=args.exclude_unverified_latest,
-        )
-    else:
-        result = analyze_file(
-            args.file,
-            symbol=args.symbol,
-            asset_class=args.market,
-            timeframe=args.timeframe,
-            account_equity=args.equity,
-            risk_pct=args.risk_pct,
-            instrument_meta=inst_meta or None,
-            confirm_latest_closed=confirm_flag,
-            exclude_unverified_latest=args.exclude_unverified_latest,
-        )
-        result["analysis_mode"] = select_analysis_mode(has_screenshot=False, has_ohlcv=True)
-        result["readable_report"] = format_unified_report(result)
+        confirm_flag: bool | None = True if args.confirm_latest_closed else None
+        if args.visual_json is not None:
+            visual_obs = json.loads(args.visual_json.read_text(encoding="utf-8"))
+            result = analyze_combined(
+                args.file,
+                visual_obs,
+                symbol=args.symbol,
+                asset_class=args.market,
+                timeframe=args.timeframe,
+                account_equity=args.equity,
+                risk_pct=args.risk_pct,
+                instrument_meta=inst_meta or None,
+                confirm_latest_closed=confirm_flag,
+                exclude_unverified_latest=args.exclude_unverified_latest,
+                min_risk_reward=args.min_rr,
+            )
+        else:
+            result = analyze_file(
+                args.file,
+                symbol=args.symbol,
+                asset_class=args.market,
+                timeframe=args.timeframe,
+                account_equity=args.equity,
+                risk_pct=args.risk_pct,
+                instrument_meta=inst_meta or None,
+                confirm_latest_closed=confirm_flag,
+                exclude_unverified_latest=args.exclude_unverified_latest,
+                min_risk_reward=args.min_rr,
+            )
+            result["analysis_mode"] = select_analysis_mode(has_screenshot=False, has_ohlcv=True)
+            result["readable_report"] = format_unified_report(result)
+    except (
+        FileNotFoundError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        OSError,
+        ValueError,
+    ) as exc:
+        err_payload = {
+            "market_information": {
+                "symbol": args.symbol,
+                "market": args.market,
+                "timeframe": args.timeframe,
+                "data_source": "uploaded_ohlcv_dataset",
+            },
+            "data_quality": {"valid": False, "errors": [str(exc)], "warnings": []},
+            "signal": {
+                "direction": "NO_TRADE",
+                "entry_price": None,
+                "stop_loss": None,
+                "take_profit_1": None,
+                "take_profit_2": None,
+                "take_profit_3": None,
+                "risk_reward_ratio": None,
+                "explanation": str(exc),
+            },
+            "warnings": [],
+        }
+        if args.format == "report":
+            print(f"# TradeMind Error\n- **Decision**: `NO_TRADE`\n- **Error**: {exc}")
+        else:
+            print(json.dumps(err_payload, indent=2))
+        return 1
 
     if args.format == "report":
         print(result["readable_report"])

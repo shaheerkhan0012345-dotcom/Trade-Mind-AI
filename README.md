@@ -50,9 +50,8 @@ Upload both a chart screenshot and an OHLCV CSV/JSON file. Both analyses run ind
 - **`NO_TRADE`**: A first-class outcome whenever data is invalid/corrupt, `< 30` bars are available, strategies conflict or fail conditions, `R:R < 1.5`, or visual and quantitative analyses conflict.
 
 ### Risk Management
-- Mandatory stop-loss (`1.5 * ATR(14)` in standalone mode) and minimum `1.5` reward-to-risk ratio.
-- Distinguishes `theoretical_position_size` from `broker_order_quantity` (floored to `quantity_step` when supplied).
-- Never invents pip values, contract multipliers, tick values, currency conversion rates, or leverage.
+- **Standalone Skill (`scripts/standalone_analyze.py`)**: Enforces mandatory stop-loss (`1.5 * ATR(14)`), positive finite target/stop checks, and configurable `--min-rr` (default `1.5`; default `tp1` is constructed at `1.5R`, and `--min-rr > 1.5` rejects `1.5R` setups). Separates `theoretical_position_size` from `broker_order_quantity` (`quantity_step`) and never invents pip values, contract multipliers, tick values, currency conversion rates, or leverage.
+- **Full Python Engine (`src/trademind/`)**: Adds portfolio daily loss limits, max drawdown circuit breakers, Tier-1 macro event blackouts, manual approval (`PENDING_REVIEW` → `APPROVED`), paper/sandbox execution, and walk-forward backtesting.
 
 ---
 
@@ -63,9 +62,10 @@ Clearly distinguish these three runtime layers:
 1. **A. Claude Skill ZIP Installation**:
    - Uploading the Skill ZIP (`trademind-ai-skill.zip`) installs `SKILL.md`, `knowledge/`, `rules/`, `references/`, and bundles `scripts/standalone_analyze.py`.
    - **Important**: Uploading the ZIP alone installs Skill instructions and files—it does **not** automatically enable Python execution unless Code Execution is enabled in your Claude environment.
-2. **B. Claude Code Execution (Offline Quantitative Mode)**:
-   - When **Code execution and file creation** is enabled in Claude.ai, Claude can execute the bundled standard-library-only `scripts/standalone_analyze.py` on user-uploaded CSV/JSON files without requiring MCP, cloud hosting, API keys, or a local Python installation.
+2. **B. Claude Code Execution (Offline Quantitative Mode — Untested in Hosted Claude.ai)**:
+   - When **Code execution and file creation** is enabled in a supported Claude environment, Claude is instructed to run the bundled standard-library-only `scripts/standalone_analyze.py` on user-uploaded CSV/JSON files without requiring MCP, cloud hosting, API keys, or a local Python installation.
    - Standard Claude Web code-execution containers have **no outbound internet access by default**, so live market quotes, news, and macro calendars are not fetched in standalone Claude Web.
+   - *Verification note*: `scripts/standalone_analyze.py` is verified locally in isolated `python -I` mode; live hosted Claude.ai execution has **not** yet been tested.
 3. **C. Optional Local Python / MCP Runtime**:
    - Required only if you want live market-data fetching (Binance, CoinGecko, Finnhub, FMP, Alpha Vantage), live financial news/economic calendars, persistent local `data/` paper trading, historical backtesting, walk-forward validation, or sandbox broker adapters.
 
@@ -111,7 +111,7 @@ To build and validate the portable Skill ZIP locally:
 
 - **No Live Data in Standalone Claude Web**: Outbound internet access is disabled by default in Claude's code-execution sandbox; upload OHLCV CSV/JSON exports for offline quantitative analysis.
 - **No Financial Advice or Profitability Guarantee**: Analytical scores measure multi-factor indicator alignment, not historical win probability or guaranteed returns.
-- **Verified Host Boundary**: All 245 automated local tests, `python -I` isolated ZIP execution, static checks, and secret scans pass locally; live Claude.ai UI upload and container execution must be verified in the target Claude host.
+- **Verified Host Boundary**: Automated local tests (`249 passed, 2 skipped` out of `251` collected), `python -I` isolated ZIP execution, static checks, and secret scans pass locally; live Claude.ai UI upload and container execution have **not** been tested in a live Claude host.
 - **External Provider Tests**: Live API and broker sandbox integration suites require `TRADEMIND_RUN_LIVE_TESTS=1` and valid test credentials.
 
 See [Limitations](docs/LIMITATIONS.md) for the complete list.
