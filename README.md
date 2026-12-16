@@ -43,7 +43,7 @@ Upload a chart screenshot (PNG/JPG/WebP). TradeMind inspects visible market stru
 Upload an OHLCV `.csv` or `.json` dataset (sample datasets are in [examples/sample_btcusdt_1h.csv](examples/sample_btcusdt_1h.csv) and [examples/sample_eurusd_1h.csv](examples/sample_eurusd_1h.csv)). TradeMind validates prices, volume, duplicates, and candle completeness, calculates indicators, evaluates 6 strategies (`trend_following`, `pullback_trading`, `range_trading`, `volatility_breakout`, `momentum_continuation`, `mean_reversion`), and produces JSON + a 15-section report.
 
 ### Combined Analysis
-Upload both a chart screenshot and an OHLCV CSV/JSON file. Both analyses run independently and are compared across trend, structure, momentum, S/R, indicators, strategy direction, entry, stop-loss, and R:R. If they disagree—or if visual evidence is missing/unreadable—the final decision becomes `NO_TRADE` with all actionable levels cleared (`Entry = None`, `Stop Loss = None`, `Targets = None`, `Position Size = None`), while preserving rejected candidate parameters separately for audit.
+Upload both a chart screenshot and an OHLCV CSV/JSON file. Both analyses run independently and are compared across symbol, timeframe, trend, structure, momentum, S/R, indicators, strategy direction, entry, stop-loss, and R:R. If symbols or timeframes mismatch, if directions disagree, or if visual evidence is missing/unreadable, the final decision becomes `NO_TRADE` with all actionable levels cleared (`Entry = None`, `Stop Loss = None`, `Targets = None`, `Position Size = None`), while preserving rejected candidate parameters separately for audit.
 
 ### `BUY`, `SELL`, and `NO_TRADE`
 - **`BUY` / `SELL`**: Emitted only when data validation passes, an eligible strategy confirms with `R:R >= 1.5`, and (in Combined mode) visual and quantitative directions do not conflict.
@@ -111,7 +111,7 @@ To build and validate the portable Skill ZIP locally:
 
 - **No Live Data in Standalone Claude Web**: Outbound internet access is disabled by default in Claude's code-execution sandbox; upload OHLCV CSV/JSON exports for offline quantitative analysis.
 - **No Financial Advice or Profitability Guarantee**: Analytical scores measure multi-factor indicator alignment, not historical win probability or guaranteed returns.
-- **Verified Host Boundary**: Automated local tests (`248 passed, 3 skipped` without optional `[mcp]` extra; `249 passed, 2 skipped` with `[mcp]` installed, out of `251` collected), `python -I` isolated ZIP execution, static checks, and secret scans pass locally; live Claude.ai UI upload and hosted container execution have **not** been tested.
+- **Verified Host Boundary**: Automated local tests (`251 passed, 3 skipped` without optional `[mcp]` extra; `252 passed, 2 skipped` with `[mcp]` installed, out of `254` collected), `python -I` isolated ZIP execution, static checks, and secret scans pass locally; live Claude.ai UI upload and hosted container execution have **not** been tested.
 - **External Provider Tests**: Live API and broker sandbox integration suites require `TRADEMIND_RUN_LIVE_TESTS=1` and valid test credentials.
 
 See [Limitations](docs/LIMITATIONS.md) for the complete list.

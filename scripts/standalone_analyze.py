@@ -1953,6 +1953,58 @@ def _norm_bias(raw: Any) -> str:
     return "unknown"
 
 
+def _normalize_symbol_for_compare(raw: Any) -> str | None:
+    """Normalize symbol formats (e.g. BTC/USDT, btcusdt, BINANCE:BTC-USDT) safely."""
+    if raw is None:
+        return None
+    text = str(raw).strip().upper()
+    if ":" in text:
+        text = text.split(":", 1)[1].strip()
+    for ch in ("/", "-", "_", " "):
+        text = text.replace(ch, "")
+    if not text or text in {"UNKNOWN", "N/A", "NONE", "NULL"}:
+        return None
+    return text
+
+
+_TF_COMPARE_ALIASES: dict[str, str] = {
+    "1m": "1m",
+    "1min": "1m",
+    "5m": "5m",
+    "5min": "5m",
+    "15m": "15m",
+    "15min": "15m",
+    "30m": "30m",
+    "30min": "30m",
+    "1h": "1h",
+    "60m": "1h",
+    "1hr": "1h",
+    "1hour": "1h",
+    "4h": "4h",
+    "240m": "4h",
+    "4hr": "4h",
+    "4hour": "4h",
+    "1d": "1d",
+    "d": "1d",
+    "1day": "1d",
+    "daily": "1d",
+    "1w": "1w",
+    "w": "1w",
+    "1week": "1w",
+    "weekly": "1w",
+}
+
+
+def _normalize_timeframe_for_compare(raw: Any) -> str | None:
+    """Normalize timeframe strings (e.g. 1H, 60m, 1D) for safe comparison."""
+    if raw is None:
+        return None
+    text = str(raw).strip().lower().replace(" ", "")
+    if not text or text in {"unknown", "n/a", "none", "null"}:
+        return None
+    return _TF_COMPARE_ALIASES.get(text, text)
+
+
 def compare_visual_and_quantitative(
     visual: Any,
     quant: dict[str, Any],
@@ -1960,7 +2012,9 @@ def compare_visual_and_quantitative(
     """Compare independent visual (screenshot) and quantitative (CSV/JSON) analyses."""
     agreements: list[str] = []
     disagreements: list[str] = []
+    context_warnings: list[str] = []
 
+    q_mkt = quant.get("market_information", {})
     q_ind = quant.get("indicators", {})
     q_struct = quant.get("market_structure", {})
     q_sig = quant.get("signal", {})
@@ -1968,6 +2022,8 @@ def compare_visual_and_quantitative(
     if not isinstance(visual, dict):
         return {
             "dimensions_compared": [
+                "symbol",
+                "timeframe",
                 "trend_direction",
                 "market_structure",
                 "momentum",
@@ -1982,6 +2038,11 @@ def compare_visual_and_quantitative(
             "disagreements": [
                 "visual_observations: missing or invalid visual observations structure."
             ],
+            "context_warnings": ["Visual observations missing or invalid."],
+            "symbol_match_status": "missing_visual",
+            "timeframe_match_status": "missing_visual",
+            "symbol_mismatch": False,
+            "timeframe_mismatch": False,
             "directional_conflict": False,
             "insufficient_visual_evidence": True,
             "recommended_decision": "NO_TRADE",
@@ -1990,6 +2051,60 @@ def compare_visual_and_quantitative(
                 "confirm a directional trade and defaults to NO_TRADE."
             ),
         }
+
+    q_sym = _normalize_symbol_for_compare(q_mkt.get("symbol"))
+    v_sym = _normalize_symbol_for_compare(visual.get("symbol"))
+    symbol_mismatch = False
+    if v_sym is not None and q_sym is not None:
+        if v_sym == q_sym:
+            symbol_match_status = "matched"
+            agreements.append(f"symbol: both {q_sym}")
+        else:
+            symbol_match_status = "mismatch"
+            symbol_mismatch = True
+            msg = f"symbol_mismatch: visual={v_sym} vs quantitative={q_sym}"
+            disagreements.append(msg)
+            context_warnings.append(msg)
+    elif v_sym is None and q_sym is None:
+        symbol_match_status = "missing_both"
+        context_warnings.append("Both visual and quantitative symbols are missing/unknown.")
+    elif v_sym is None:
+        symbol_match_status = "missing_visual"
+        context_warnings.append(
+            f"Visual symbol missing/unknown; cannot verify screenshot matches {q_sym}."
+        )
+    else:
+        symbol_match_status = "missing_quantitative"
+        context_warnings.append(
+            f"Quantitative symbol missing/unknown; cannot verify dataset matches {v_sym}."
+        )
+
+    q_tf = _normalize_timeframe_for_compare(q_mkt.get("timeframe"))
+    v_tf = _normalize_timeframe_for_compare(visual.get("timeframe"))
+    timeframe_mismatch = False
+    if v_tf is not None and q_tf is not None:
+        if v_tf == q_tf:
+            timeframe_match_status = "matched"
+            agreements.append(f"timeframe: both {q_tf}")
+        else:
+            timeframe_match_status = "mismatch"
+            timeframe_mismatch = True
+            msg = f"timeframe_mismatch: visual={v_tf} vs quantitative={q_tf}"
+            disagreements.append(msg)
+            context_warnings.append(msg)
+    elif v_tf is None and q_tf is None:
+        timeframe_match_status = "missing_both"
+        context_warnings.append("Both visual and quantitative timeframes are missing/unknown.")
+    elif v_tf is None:
+        timeframe_match_status = "missing_visual"
+        context_warnings.append(
+            f"Visual timeframe missing/unknown; cannot verify screenshot matches {q_tf}."
+        )
+    else:
+        timeframe_match_status = "missing_quantitative"
+        context_warnings.append(
+            f"Quantitative timeframe missing/unknown; cannot verify dataset matches {v_tf}."
+        )
 
     q_trend = _norm_bias(q_ind.get("market_regime") or q_struct.get("trend_structure"))
     v_trend = _norm_bias(visual.get("trend_direction"))
@@ -2072,13 +2187,20 @@ def compare_visual_and_quantitative(
         )
 
     if (
-        directional_conflict
+        symbol_mismatch
+        or timeframe_mismatch
+        or directional_conflict
         or no_trade_from_either
         or insufficient_visual
         or len(disagreements) >= 2
     ):
         final_decision = "NO_TRADE"
-        if directional_conflict:
+        if symbol_mismatch or timeframe_mismatch:
+            reason = (
+                "Symbol or timeframe mismatch between visual screenshot and quantitative "
+                "dataset; refusing combined trading conclusion and defaulting to NO_TRADE."
+            )
+        elif directional_conflict:
             reason = (
                 "Visual chart analysis and quantitative OHLCV analysis conflict on direction; "
                 "defaulting to NO_TRADE and clearing actionable trade parameters."
@@ -2104,6 +2226,8 @@ def compare_visual_and_quantitative(
 
     return {
         "dimensions_compared": [
+            "symbol",
+            "timeframe",
             "trend_direction",
             "market_structure",
             "momentum",
@@ -2116,6 +2240,11 @@ def compare_visual_and_quantitative(
         ],
         "agreements": agreements,
         "disagreements": disagreements,
+        "context_warnings": context_warnings,
+        "symbol_match_status": symbol_match_status,
+        "timeframe_match_status": timeframe_match_status,
+        "symbol_mismatch": symbol_mismatch,
+        "timeframe_mismatch": timeframe_mismatch,
         "directional_conflict": directional_conflict,
         "insufficient_visual_evidence": insufficient_visual,
         "recommended_decision": final_decision,
@@ -2244,6 +2373,10 @@ def analyze_combined(
     quant["analysis_mode"] = select_analysis_mode(has_screenshot=True, has_ohlcv=True)
     quant["visual_observations"] = visual_observations
     quant["combined_comparison"] = comp
+    if comp.get("context_warnings"):
+        quant["warnings"] = list(
+            dict.fromkeys([*quant.get("warnings", []), *comp["context_warnings"]])
+        )
 
     if comp["recommended_decision"] == "NO_TRADE" and quant["signal"]["direction"] != "NO_TRADE":
         quant["quantitative_audit"] = {

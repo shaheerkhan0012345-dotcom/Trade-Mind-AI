@@ -14,7 +14,8 @@ Always tag reported values with their origin:
 - `[user_provided]` — symbol, market, timeframe, account equity, or risk percentage supplied by the user.
 
 ## 3. Combined Mode Comparison
-When both a screenshot and CSV/JSON dataset are provided, compare independently:
+When both a screenshot and CSV/JSON dataset are provided, verify symbol and timeframe consistency first, then compare independently:
+0. Symbol and timeframe match (normalized safely; mismatches force `NO_TRADE` and missing values emit warnings)
 1. Trend direction
 2. Market structure
 3. Momentum
