@@ -64,7 +64,7 @@ python3 scripts/install_skill.py --validate-zip dist/trademind-ai-skill.zip
 2. In Claude.ai, open **Customize -> Skills -> + Create skill -> Upload a skill**.
 3. Upload `dist/trademind-ai-skill.zip`.
 
-> **Important**: Uploading the ZIP gives Claude the knowledge base, rules, and workflow instructions. Executing live/paper Python market analysis requires either a local Claude Code environment or a connected MCP tool server.
+> **Important**: Uploading the ZIP installs the knowledge base, rules, workflow instructions, and the stdlib-only `scripts/standalone_analyze.py` script. It does **not** automatically enable Python execution unless Code Execution is enabled in your Claude environment (and hosted Claude.ai execution is **untested**; `standalone_analyze.py` is verified locally in isolated `python -I` mode). Live/paper market analysis and MCP tools require either a local Claude Code environment or a connected local Python/MCP runtime.
 
 ### Option B: Claude Code (Project or Global Skill Directory)
 

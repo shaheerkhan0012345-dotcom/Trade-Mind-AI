@@ -8,7 +8,7 @@
 | **Claude Code** | `.claude/skills/trademind-ai` | Yes | Optional (`.[mcp]`) | **Verified** (`install_skill.py` packaging) | Runtime discovery depends on local Claude Code install |
 | **OpenAI Codex** | `.agents/skills/trademind-ai` | Yes | Optional (`.[mcp]`) | **Verified** (`install_skill.py` packaging) | Runtime discovery depends on local Codex install |
 | **Gemini CLI** | `.gemini/skills/trademind-ai` | Yes | Optional (`.[mcp]`) | **Verified** (`install_skill.py` packaging) | Runtime discovery depends on local Gemini CLI install |
-| **Claude.ai (Web/Desktop ZIP)** | ZIP (`--package-zip`) | **No** | **No** | **Verified** (`package_skill_zip`) | Layer 1 Markdown Knowledge & Rules only (no local Python execution) |
+| **Claude.ai (Web/Desktop ZIP)** | ZIP (`--package-zip`) | **Offline stdlib script (`scripts/standalone_analyze.py`) if Code Execution enabled** | **No** (unless external MCP host) | **Locally Packaged** (`validate_skill_package`; hosted Claude.ai **UNTESTED**) | Screenshot & offline CSV/JSON via Code Execution (untested in live Claude.ai); live market data/paper trading require external runtime |
 
 ## 2. Installation & Packaging
 
