@@ -123,6 +123,8 @@ def test_combined_analysis_aligned_and_conflicting(tmp_path: Path) -> None:
     _write_csv(csv_path, _make_ohlcv_rows(80, direction="up"))
 
     aligned_visual = {
+        "symbol": "BTCUSDT",
+        "timeframe": "1h",
         "trend_direction": "bullish",
         "market_structure": "bullish",
         "momentum": "bullish",
@@ -143,6 +145,8 @@ def test_combined_analysis_aligned_and_conflicting(tmp_path: Path) -> None:
 
     # Conflicting visual observation (bearish SELL vs quantitative bullish BUY)
     conflicting_visual = {
+        "symbol": "BTCUSDT",
+        "timeframe": "1h",
         "trend_direction": "bearish",
         "market_structure": "bearish",
         "momentum": "bearish",

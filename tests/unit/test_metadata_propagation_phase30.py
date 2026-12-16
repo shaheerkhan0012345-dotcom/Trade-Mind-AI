@@ -63,7 +63,14 @@ def test_cli_combined_propagates_instrument_metadata_for_forex_and_index(tmp_pat
     _write_trend_csv(fx_csv, start_price=1.0800, step=0.0012, skip_weekends=True)
     visual_json = tmp_path / "visual.json"
     visual_json.write_text(
-        json.dumps({"trend_direction": "bullish", "direction": "BUY"}),
+        json.dumps(
+            {
+                "symbol": "EURUSD",
+                "timeframe": "1h",
+                "trend_direction": "bullish",
+                "direction": "BUY",
+            }
+        ),
         encoding="utf-8",
     )
 

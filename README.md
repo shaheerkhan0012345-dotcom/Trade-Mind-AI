@@ -111,7 +111,7 @@ To build and validate the portable Skill ZIP locally:
 
 - **No Live Data in Standalone Claude Web**: Outbound internet access is disabled by default in Claude's code-execution sandbox; upload OHLCV CSV/JSON exports for offline quantitative analysis.
 - **No Financial Advice or Profitability Guarantee**: Analytical scores measure multi-factor indicator alignment, not historical win probability or guaranteed returns.
-- **Verified Host Boundary**: Automated local tests (`251 passed, 3 skipped` without optional `[mcp]` extra; `252 passed, 2 skipped` with `[mcp]` installed, out of `254` collected), `python -I` isolated ZIP execution, static checks, and secret scans pass locally; live Claude.ai UI upload and hosted container execution have **not** been tested.
+- **Verified Host Boundary**: Automated local tests (`258 passed, 3 skipped` without optional `[mcp]` extra; `259 passed, 2 skipped` with `[mcp]` installed, out of `261` collected), `python -I` isolated ZIP execution, static checks, and secret scans pass locally; live Claude.ai UI upload and hosted container execution have **not** been tested.
 - **External Provider Tests**: Live API and broker sandbox integration suites require `TRADEMIND_RUN_LIVE_TESTS=1` and valid test credentials.
 
 See [Limitations](docs/LIMITATIONS.md) for the complete list.

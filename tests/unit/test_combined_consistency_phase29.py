@@ -83,6 +83,8 @@ def test_combined_buy_buy_and_sell_sell_agreements(tmp_path: Path) -> None:
     res_buy = analyze_combined(
         up_csv,
         {
+            "symbol": "BTCUSDT",
+            "timeframe": "1h",
             "trend_direction": "bullish",
             "market_structure": "bullish",
             "momentum": "bullish",
@@ -102,6 +104,8 @@ def test_combined_buy_buy_and_sell_sell_agreements(tmp_path: Path) -> None:
     res_sell = analyze_combined(
         dn_csv,
         {
+            "symbol": "BTCUSDT",
+            "timeframe": "1h",
             "trend_direction": "bearish",
             "market_structure": "bearish",
             "momentum": "bearish",

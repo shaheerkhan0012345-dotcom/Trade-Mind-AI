@@ -20,6 +20,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import statistics
 import sys
 from dataclasses import asdict, dataclass, field
@@ -1953,16 +1954,50 @@ def _norm_bias(raw: Any) -> str:
     return "unknown"
 
 
+_AMBIGUOUS_CONTEXT_TOKENS = frozenset(
+    {
+        "UNKNOWN",
+        "N/A",
+        "NA",
+        "NONE",
+        "NULL",
+        "UNSPECIFIED",
+        "MISSING",
+        "AMBIGUOUS",
+        "UNCLEAR",
+        "TBD",
+        "MULTIPLE",
+        "VARIOUS",
+        "ANY",
+        "ALL",
+    }
+)
+
+
+def _has_ambiguous_context_markers(raw_text: str) -> bool:
+    """Return True when raw context contains multi-value or uncertainty markers."""
+    lower = raw_text.lower()
+    if any(ch in raw_text for ch in (",", "|", ";", "?", "*", "~", "&")):
+        return True
+    return bool(re.search(r"\b(or|vs)\b", lower))
+
+
 def _normalize_symbol_for_compare(raw: Any) -> str | None:
-    """Normalize symbol formats (e.g. BTC/USDT, btcusdt, BINANCE:BTC-USDT) safely."""
+    """Normalize unambiguous symbol formats (e.g. BTC/USDT, BINANCE:BTC-USDT)."""
     if raw is None:
         return None
-    text = str(raw).strip().upper()
+    raw_str = str(raw).strip()
+    if not raw_str or _has_ambiguous_context_markers(raw_str):
+        return None
+    text = raw_str.upper()
     if ":" in text:
-        text = text.split(":", 1)[1].strip()
+        parts = text.split(":", 1)
+        text = parts[1].strip()
+        if ":" in text:
+            return None
     for ch in ("/", "-", "_", " "):
         text = text.replace(ch, "")
-    if not text or text in {"UNKNOWN", "N/A", "NONE", "NULL"}:
+    if not text or text in _AMBIGUOUS_CONTEXT_TOKENS or not text.isalnum() or len(text) < 2:
         return None
     return text
 
@@ -1996,13 +2031,23 @@ _TF_COMPARE_ALIASES: dict[str, str] = {
 
 
 def _normalize_timeframe_for_compare(raw: Any) -> str | None:
-    """Normalize timeframe strings (e.g. 1H, 60m, 1D) for safe comparison."""
+    """Normalize unambiguous timeframe strings (e.g. 1H, 60m, 1D) for comparison."""
     if raw is None:
         return None
-    text = str(raw).strip().lower().replace(" ", "")
-    if not text or text in {"unknown", "n/a", "none", "null"}:
+    raw_str = str(raw).strip()
+    if not raw_str or _has_ambiguous_context_markers(raw_str):
         return None
-    return _TF_COMPARE_ALIASES.get(text, text)
+    if "/" in raw_str:
+        return None
+    text = raw_str.lower().replace(" ", "")
+    if not text or text.upper() in _AMBIGUOUS_CONTEXT_TOKENS:
+        return None
+    if text in _TF_COMPARE_ALIASES:
+        return _TF_COMPARE_ALIASES[text]
+    m = re.fullmatch(r"([1-9]\d*)([mhdw])", text)
+    if m:
+        return f"{int(m.group(1))}{m.group(2)}"
+    return None
 
 
 def compare_visual_and_quantitative(
@@ -2186,9 +2231,11 @@ def compare_visual_and_quantitative(
             "visual_evidence: insufficient directional, structure, or momentum observations."
         )
 
+    context_unverified = (symbol_match_status != "matched") or (timeframe_match_status != "matched")
     if (
         symbol_mismatch
         or timeframe_mismatch
+        or context_unverified
         or directional_conflict
         or no_trade_from_either
         or insufficient_visual
@@ -2199,6 +2246,12 @@ def compare_visual_and_quantitative(
             reason = (
                 "Symbol or timeframe mismatch between visual screenshot and quantitative "
                 "dataset; refusing combined trading conclusion and defaulting to NO_TRADE."
+            )
+        elif context_unverified:
+            reason = (
+                "Symbol or timeframe is missing, unknown, or ambiguous in visual or "
+                "quantitative analysis; combined mode requires verified matching context "
+                "and defaults to NO_TRADE."
             )
         elif directional_conflict:
             reason = (
