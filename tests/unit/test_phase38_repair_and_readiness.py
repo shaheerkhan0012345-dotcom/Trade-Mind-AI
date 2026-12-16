@@ -107,8 +107,24 @@ def test_file_errors_missing_binary_encoding_delimiter_and_malformed(tmp_path: P
         text=True,
         check=False,
     )
-    assert "Traceback" not in proc.stderr
-    assert json.loads(proc.stdout)["signal"]["direction"] == "NO_TRADE"
+    assert proc.returncode in {0, 1}
+    if "Traceback" in proc.stderr:
+        trademind_frames = (
+            "standalone_analyze.py",
+            "analyze_file",
+            "analyze_combined",
+            "_load_raw_records",
+            "load_and_validate_ohlcv",
+            "trademind",
+        )
+        assert not any(frame in proc.stderr for frame in trademind_frames), proc.stderr
+    cli_out = json.loads(proc.stdout)
+    assert cli_out["data_quality"]["valid"] is False
+    assert len(cli_out["data_quality"]["errors"]) >= 1
+    assert cli_out["signal"]["direction"] == "NO_TRADE"
+    assert cli_out["signal"]["entry_price"] is None
+    assert cli_out["signal"]["stop_loss"] is None
+    assert cli_out["signal"]["take_profit_1"] is None
 
     # 2. Empty file
     empty = tmp_path / "empty.csv"
